@@ -154,6 +154,7 @@ def _save(directory, name, first_frame, channels, pixel_type, pad, images, mask,
         raise ValueError("nothing to write: connect images or mask")
     if not directory:
         raise ValueError("no output folder")
+    exr.confined(directory)
     if channels in ("z", "a"):
         data = (mask[..., None] if mask is not None else images[..., :1]).detach().cpu().float().numpy()
     elif images is None:

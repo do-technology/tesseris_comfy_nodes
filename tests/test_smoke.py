@@ -48,6 +48,21 @@ class SequenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             exr.sequence("/nonexistent/oncloud")
 
+    def test_job_root_confines_folders(self):
+        root = self.folder([])
+        inside = os.path.join(root, "in")
+        os.makedirs(inside)
+        open(os.path.join(inside, "p.1001.exr"), "w").close()
+        os.environ["TESSERIS_COMFY_JOB_ROOT"] = root
+        try:
+            self.assertEqual(len(exr.sequence(inside)), 1)
+            with self.assertRaises(ValueError):
+                exr.sequence(self.folder(["p.1001.exr"]))
+            with self.assertRaises(ValueError):
+                exr.confined(os.path.join(root, "..", "elsewhere"))
+        finally:
+            del os.environ["TESSERIS_COMFY_JOB_ROOT"]
+
     def test_frame_list(self):
         self.assertEqual(exr.frame_list(None, 1001, 3), [1001, 1002, 1003])
         self.assertEqual(exr.frame_list([5, 9], 0, 2), [5, 9])
