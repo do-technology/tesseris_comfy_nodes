@@ -18,7 +18,9 @@ by commit and loads no other custom node.
 
 Every marker carries a `name` that matches an input slot declared by the preset. The runner (`tesseris_comfy`) fills
 the folders, frame ranges and attributes before it submits the graph. Frames are numbered as integers of any padding,
-gaps are kept, and files are written atomically (a hidden partial file renamed into place).
+gaps are kept, and files are written atomically (a hidden partial file renamed into place). When
+`TESSERIS_COMFY_JOB_ROOT` is set (the runner sets it to the job's private folder), every node refuses to read or write
+outside it, so a request to the loopback server cannot reach plates or published versions.
 
 Requirements inside the engine: `numpy`, `torch`, `OpenImageIO` (Python bindings). The unit tests need only the
 standard library: `python -m unittest discover -s tests`.

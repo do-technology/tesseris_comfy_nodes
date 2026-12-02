@@ -7,7 +7,17 @@ CHANNELS = {"rgb": ("R", "G", "B"), "rgba": ("R", "G", "B", "A"), "z": ("Z",), "
 ATTRIBUTE_PREFIX = "oncloud:"
 
 
+def confined(directory):
+    root = os.environ.get("TESSERIS_COMFY_JOB_ROOT")
+    if root:
+        real, limit = os.path.realpath(directory), os.path.realpath(root)
+        if real != limit and not real.startswith(limit + os.sep):
+            raise ValueError("{} is outside this job's folder".format(directory))
+    return directory
+
+
 def sequence(directory, start=0, count=0):
+    confined(directory)
     if not os.path.isdir(directory):
         raise ValueError("folder not found: {}".format(directory))
     frames, stems = {}, set()
