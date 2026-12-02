@@ -10,26 +10,24 @@ ATTRIBUTE_PREFIX = "oncloud:"
 def sequence(directory, start=0, count=0):
     if not os.path.isdir(directory):
         raise ValueError("folder not found: {}".format(directory))
-    frames = {}
+    frames, stems = {}, set()
     for name in os.listdir(directory):
         match = FRAME.match(name)
         if not match:
             continue
+        stems.add(match.group("stem"))
         number = int(match.group("frame"))
         if number in frames:
             raise ValueError("frame {} appears twice in {}".format(number, directory))
         frames[number] = os.path.join(directory, name)
+    if len(stems) > 1:
+        raise ValueError("{} holds more than one sequence: {}".format(directory, ", ".join(sorted(stems))))
     picked = sorted(number for number in frames if number >= start)
     if count > 0:
         picked = picked[:count]
     if not picked:
         raise ValueError("no numbered EXR frames in {} from {}".format(directory, start))
     return [(number, frames[number]) for number in picked]
-
-
-def padding(path):
-    match = FRAME.match(os.path.basename(path))
-    return len(match.group("frame")) if match else 4
 
 
 def frame_list(frames, first_frame, length):
@@ -63,7 +61,7 @@ def read(path):
     buf = oiio.ImageBuf(path)
     if buf.has_error:
         raise ValueError("{}: {}".format(path, buf.geterror()))
-    pixels = buf.get_pixels(oiio.FLOAT)
+    pixels = buf.get_pixels(oiio.FLOAT, buf.roi_full)
     if pixels is None or buf.has_error:
         raise ValueError("{}: {}".format(path, buf.geterror() or "unreadable"))
     if pixels.ndim == 2:
@@ -84,14 +82,24 @@ def write(path, pixels, channels, pixel_type, extra):
     for key, value in extra.items():
         spec.attribute(key, value)
     folder, leaf = os.path.split(path)
+    if not folder:
+        raise OSError("no output folder for {}".format(leaf))
     partial = os.path.join(folder, "." + leaf + ".partial.exr")
     out = oiio.ImageOutput.create(partial)
-    if out is None or not out.open(partial, spec):
+    if out is None:
         raise OSError("{}: {}".format(path, oiio.geterror()))
-    ok = out.write_image(np.ascontiguousarray(pixels, dtype=np.float32))
-    error = out.geterror()
-    out.close()
-    if not ok:
-        os.unlink(partial)
-        raise OSError("{}: {}".format(path, error))
-    os.replace(partial, path)
+    done = False
+    try:
+        if not out.open(partial, spec):
+            raise OSError("{}: {}".format(path, out.geterror()))
+        if not out.write_image(np.ascontiguousarray(pixels, dtype=np.float32)):
+            raise OSError("{}: {}".format(path, out.geterror()))
+        done = out.close()
+        if not done:
+            raise OSError("{}: {}".format(path, out.geterror() or "close failed"))
+        os.replace(partial, path)
+    finally:
+        if not done:
+            out.close()
+        if os.path.exists(partial):
+            os.unlink(partial)

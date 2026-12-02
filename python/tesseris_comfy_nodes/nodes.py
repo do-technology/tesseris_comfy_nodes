@@ -1,3 +1,4 @@
+import math
 import os
 
 from . import exr
@@ -15,17 +16,15 @@ def _load(directory, start, count):
     import torch
 
     frames = exr.sequence(directory, start, count)
-    batch = []
-    size = None
-    for number, path in frames:
-        pixels, _ = exr.read(path)
-        if size is None:
-            size = pixels.shape[:2]
-        elif pixels.shape[:2] != size:
-            raise ValueError("frame {} is {}x{}, the sequence is {}x{}".format(number, pixels.shape[1], pixels.shape[0], size[1], size[0]))
-        batch.append(pixels)
-    stacked = np.stack(batch)
-    return torch.from_numpy(stacked), [number for number, _ in frames]
+    stacked, names = None, None
+    for index, (number, path) in enumerate(frames):
+        pixels, channels = exr.read(path)
+        if stacked is None:
+            stacked, names = np.empty((len(frames),) + pixels.shape, dtype=np.float32), channels
+        elif pixels.shape != stacked.shape[1:] or channels != names:
+            raise ValueError("frame {} is {} {}, the sequence is {} {}".format(number, pixels.shape, channels, stacked.shape[1:], names))
+        stacked[index] = pixels
+    return torch.from_numpy(stacked), [number for number, _ in frames], names
 
 
 def _image(stacked):
@@ -37,9 +36,9 @@ def _image(stacked):
     return stacked[..., :3].contiguous()
 
 
-def _mask(stacked):
-    channels = stacked.shape[-1]
-    return (stacked[..., 3] if channels >= 4 else stacked[..., 0]).contiguous()
+def _mask(stacked, names):
+    index = names.index("A") if "A" in names else 0
+    return stacked[..., index].contiguous()
 
 
 class OnCloudPlate:
@@ -53,8 +52,12 @@ class OnCloudPlate:
     CATEGORY = "OnCloud/inputs"
 
     def load(self, name, directory, start, count):
-        stacked, frames = _load(directory, start, count)
+        stacked, frames, _ = _load(directory, start, count)
         return (_image(stacked), frames, frames[0])
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
 
 
 class OnCloudMatte:
@@ -68,8 +71,12 @@ class OnCloudMatte:
     CATEGORY = "OnCloud/inputs"
 
     def load(self, name, directory, start, count):
-        stacked, frames = _load(directory, start, count)
-        return (_mask(stacked), frames)
+        stacked, frames, names = _load(directory, start, count)
+        return (_mask(stacked, names), frames)
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
 
 
 class OnCloudObject:
@@ -99,7 +106,7 @@ class OnCloudNumber:
     CATEGORY = "OnCloud/inputs"
 
     def read(self, name, value):
-        return (value, int(round(value)))
+        return (value, int(math.floor(value + 0.5)))
 
 
 class OnCloudLoadVersion:
@@ -115,8 +122,12 @@ class OnCloudLoadVersion:
     def load(self, version, pack, directory, start, count):
         if not version.strip():
             raise ValueError("no version selected")
-        stacked, frames = _load(directory, start, count)
-        return (_image(stacked), _mask(stacked), frames, frames[0])
+        stacked, frames, names = _load(directory, start, count)
+        return (_image(stacked), _mask(stacked, names), frames, frames[0])
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
 
 
 class OnCloudLoadEXRSequence:
@@ -130,13 +141,19 @@ class OnCloudLoadEXRSequence:
     CATEGORY = "OnCloud/exr"
 
     def load(self, directory, start, count):
-        stacked, frames = _load(directory, start, count)
-        return (_image(stacked), _mask(stacked), frames, frames[0])
+        stacked, frames, names = _load(directory, start, count)
+        return (_image(stacked), _mask(stacked, names), frames, frames[0])
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
 
 
 def _save(directory, name, first_frame, channels, pixel_type, pad, images, mask, frames, extra):
     if images is None and mask is None:
         raise ValueError("nothing to write: connect images or mask")
+    if not directory:
+        raise ValueError("no output folder")
     if channels in ("z", "a"):
         data = (mask[..., None] if mask is not None else images[..., :1]).detach().cpu().float().numpy()
     elif images is None:
@@ -146,7 +163,13 @@ def _save(directory, name, first_frame, channels, pixel_type, pad, images, mask,
         if channels == "rgba":
             import numpy as np
 
-            alpha = mask[..., None].detach().cpu().float().numpy() if mask is not None else np.ones(data.shape[:3] + (1,), dtype=data.dtype)
+            alpha = np.ones(data.shape[:3] + (1,), dtype=data.dtype)
+            if mask is not None:
+                values = mask.detach().cpu().float().numpy()
+                values = values[None] if values.ndim == 2 else values
+                if values.shape[1:] != data.shape[1:3] or values.shape[0] not in (1, data.shape[0]):
+                    raise ValueError("mask {} does not match images {}".format(values.shape, data.shape))
+                alpha = np.broadcast_to(values[..., None], data.shape[:3] + (1,))
             data = np.concatenate([data[..., :3], alpha], axis=-1)
         else:
             data = data[..., :3]

@@ -16,7 +16,7 @@ class SmokeTest(unittest.TestCase):
             self.assertIn("required", node.INPUT_TYPES(), name)
             self.assertTrue(callable(getattr(node, node.FUNCTION)), name)
             self.assertIn(name, pkg.NODE_DISPLAY_NAME_MAPPINGS)
-        self.assertEqual(set(pkg.MARKERS) | set(pkg.OUTPUTS) <= set(pkg.NODE_CLASS_MAPPINGS), True)
+        self.assertLessEqual(set(pkg.MARKERS) | set(pkg.OUTPUTS), set(pkg.NODE_CLASS_MAPPINGS))
         self.assertTrue(pkg.NODE_CLASS_MAPPINGS["OnCloudRender"].OUTPUT_NODE)
 
 
@@ -31,8 +31,11 @@ class SequenceTest(unittest.TestCase):
         root = self.folder(["p.0001001.exr", "p.0001003.exr", "p.0001002.exr", ".p.0001004.exr.partial.exr", "notes.txt"])
         frames = exr.sequence(root)
         self.assertEqual([n for n, _ in frames], [1001, 1002, 1003])
-        self.assertEqual(exr.padding(frames[0][1]), 7)
         self.assertEqual([n for n, _ in exr.sequence(root, 1002, 1)], [1002])
+
+    def test_mixed_sequences_refused(self):
+        with self.assertRaises(ValueError):
+            exr.sequence(self.folder(["beauty.1001.exr", "depth.1001.exr"]))
 
     def test_duplicate_frame_number_refused(self):
         root = self.folder(["p.1001.exr", "p.01001.exr"])
