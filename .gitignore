@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+/build/
+/_release/
+.rez/
+*.egg-info/
