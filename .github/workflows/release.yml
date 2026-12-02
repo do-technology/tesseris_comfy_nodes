@@ -1,0 +1,12 @@
+name: Release
+on:
+  push:
+    branches: [main]
+
+jobs:
+  release:
+    permissions:
+      id-token: write
+      contents: read
+    uses: do-technology/tesseris_rez_ci/.github/workflows/rez-release.yml@v1
+    secrets: inherit
