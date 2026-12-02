@@ -20,4 +20,5 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 #### Tech
 
 - Render writes the declared channel layout (rgb, rgba, z, a) in half or float with `oncloud:*` attributes, atomically.
-- Heavy imports (numpy, torch, OpenImageIO) are lazy so the stdlib unit tests run in rez CI.
+- Heavy imports (numpy, torch, OpenImageIO) are lazy so the stdlib unit tests run anywhere.
+- Not released as a rez package: the nodes reach machines only inside the signed ComfyUI engine build, pinned by commit.
