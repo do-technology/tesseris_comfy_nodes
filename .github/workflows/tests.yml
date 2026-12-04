@@ -7,7 +7,13 @@ permissions:
   contents: read
 jobs:
   unit:
-    runs-on: ubuntu-latest
+    # Runner through the org switch (tesseris_cloud_stack README-ci-runners): GitHub-hosted while the
+    # free minutes last, the AWS fleet once the minutes monitor sets CI_RUNNER_ARM64. A pinned
+    # ubuntu-latest ignores the switch, and with the hosted-minutes budget at 0 $ GitHub refuses to
+    # start it. Pure-Python stdlib tests: arch-neutral.
+    runs-on: ${{ vars.CI_RUNNER_ARM64 || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - run: PYTHONPATH=python python3 -m unittest discover -s tests -v
+      # The fleet AMI's python3 is 3.9; it also bakes python3.11. GitHub-hosted has no python3.11
+      # binary, so it keeps its python3.
+      - run: PYTHONPATH=python "$(command -v python3.11 || command -v python3)" -m unittest discover -s tests -v
