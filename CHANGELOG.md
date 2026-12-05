@@ -9,6 +9,23 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 ## [Unreleased]
 
 
+## [0.2.0] - 2026-12-05
+
+### Added
+
+- OnCloud · Track Objects: a soft matte per tracked object from SAM3 tracking, plus their union, at plate size.
+- OnCloud · Guided Matte Edge: snaps matte edges to the plate with a guided filter.
+- OnCloud · Render writes matte layers as extra `<name>.A` channels next to `A`.
+
+#### Tech
+
+- New `ONCLOUD_LAYERS` type: a dict of named `MASK` tensors `[frames, height, width]`, in track order (`obj1`, `obj2`, ...).
+- Track Objects unpacks the bit-packed SAM3 masks frame by frame and upsamples them bilinearly to the image size; objects never seen are omitted.
+- Guided Matte Edge uses the Rec.709 luminance of the guide image, radius `max(2, round(radius_at_4k * width / 3840))`, box filters via `avg_pool2d`, frame by frame.
+- Render refuses `layers` with a layout other than `a`, or layers whose shape does not match the mask.
+- The matte tests need torch and numpy; they are skipped with the standard library only.
+
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

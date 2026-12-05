@@ -79,11 +79,11 @@ def read(path):
     return np.ascontiguousarray(pixels, dtype=np.float32), list(buf.spec().channelnames)
 
 
-def write(path, pixels, channels, pixel_type, extra):
+def write(path, pixels, channels, pixel_type, extra, layers=()):
     import numpy as np
     import OpenImageIO as oiio
 
-    names = CHANNELS[channels]
+    names = CHANNELS[channels] + tuple(layers)
     if pixels.shape[2] != len(names):
         raise ValueError("{} channels for layout {}".format(pixels.shape[2], channels))
     spec = oiio.ImageSpec(pixels.shape[1], pixels.shape[0], len(names), oiio.HALF if pixel_type == "half" else oiio.FLOAT)

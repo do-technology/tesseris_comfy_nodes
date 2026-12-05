@@ -9,7 +9,7 @@ from tesseris_comfy_nodes import exr
 
 class SmokeTest(unittest.TestCase):
     def test_import_and_version(self):
-        self.assertEqual(pkg.__version__, "0.1.0")
+        self.assertEqual(pkg.__version__, "0.2.0")
 
     def test_every_node_declares_comfy_api(self):
         for name, node in pkg.NODE_CLASS_MAPPINGS.items():

@@ -4,6 +4,8 @@ import os
 from . import exr
 
 FRAMES = "ONCLOUD_FRAMES"
+LAYERS = "ONCLOUD_LAYERS"
+LUMA = (0.2126, 0.7152, 0.0722)
 SEQUENCE = {
     "directory": ("STRING", {"default": ""}),
     "start": ("INT", {"default": 0, "min": 0, "max": 100000000}),
@@ -149,12 +151,22 @@ class OnCloudLoadEXRSequence:
         return float("nan")
 
 
-def _save(directory, name, first_frame, channels, pixel_type, pad, images, mask, frames, extra):
+def _stack(value, label):
+    stack = value[None] if value.ndim == 2 else value
+    if stack.ndim != 3:
+        raise ValueError("{} must be [frames, height, width], got {}".format(label, tuple(value.shape)))
+    return stack
+
+
+def _save(directory, name, first_frame, channels, pixel_type, pad, images, mask, frames, extra, layers=None):
     if images is None and mask is None:
         raise ValueError("nothing to write: connect images or mask")
     if not directory:
         raise ValueError("no output folder")
     exr.confined(directory)
+    names = list(layers or {})
+    if names and channels != "a":
+        raise ValueError("layers need the a layout, not {}".format(channels))
     if channels in ("z", "a"):
         data = (mask[..., None] if mask is not None else images[..., :1]).detach().cpu().float().numpy()
     elif images is None:
@@ -176,12 +188,20 @@ def _save(directory, name, first_frame, channels, pixel_type, pad, images, mask,
             data = data[..., :3]
     if data.ndim == 3:
         data = data[None]
+    stacks = [_stack(layers[key], "layer " + key) for key in names]
+    for key, stack in zip(names, stacks):
+        if tuple(stack.shape) != data.shape[:3]:
+            raise ValueError("layer {} {} does not match {}".format(key, tuple(stack.shape), data.shape[:3]))
     numbers = exr.frame_list(frames, first_frame, data.shape[0])
     os.makedirs(directory, exist_ok=True)
     written = []
-    for number, pixels in zip(numbers, data):
+    for index, (number, pixels) in enumerate(zip(numbers, data)):
+        if stacks:
+            import numpy as np
+
+            pixels = np.concatenate([pixels] + [stack[index].detach().cpu().float().numpy()[..., None] for stack in stacks], axis=-1)
         path = exr.target(directory, name, number, pad)
-        exr.write(path, pixels, channels, pixel_type, extra)
+        exr.write(path, pixels, channels, pixel_type, extra, [key + ".A" for key in names])
         written.append(os.path.basename(path))
     return written
 
@@ -202,7 +222,7 @@ class OnCloudRender:
     def INPUT_TYPES(cls):
         return {
             "required": dict(SAVE),
-            "optional": dict(OPTIONAL, attributes=("STRING", {"default": "{}", "multiline": True})),
+            "optional": dict(OPTIONAL, attributes=("STRING", {"default": "{}", "multiline": True}), layers=(LAYERS,)),
         }
 
     RETURN_TYPES = ()
@@ -210,8 +230,8 @@ class OnCloudRender:
     OUTPUT_NODE = True
     CATEGORY = "OnCloud"
 
-    def render(self, directory, name, first_frame, channels, pixel_type, padding, images=None, mask=None, frames=None, attributes="{}"):
-        written = _save(directory, name, first_frame, channels, pixel_type, padding, images, mask, frames, exr.attributes(attributes))
+    def render(self, directory, name, first_frame, channels, pixel_type, padding, images=None, mask=None, frames=None, attributes="{}", layers=None):
+        written = _save(directory, name, first_frame, channels, pixel_type, padding, images, mask, frames, exr.attributes(attributes), layers)
         return {"ui": {"oncloud_render": [{"directory": directory, "name": name, "files": len(written), "first": written[0], "last": written[-1]}]}}
 
 
@@ -230,6 +250,123 @@ class OnCloudSaveEXRSequence:
         return {"ui": {"oncloud_exr": [{"directory": directory, "files": len(written)}]}}
 
 
+def _device():
+    try:
+        import comfy.model_management
+    except ImportError:
+        import torch
+
+        return torch.device("cpu")
+    return comfy.model_management.get_torch_device()
+
+
+def _unpack(packed):
+    import torch
+
+    bits = torch.tensor([1 << bit for bit in range(8)], dtype=torch.uint8, device=packed.device)
+    return (packed.unsqueeze(-1) & bits).bool().view(*packed.shape[:-1], -1)
+
+
+def _track(track_data, frames, height, width, max_objects):
+    import torch
+    import torch.nn.functional as F
+
+    union = torch.zeros(frames, height, width)
+    packed = track_data.get("packed_masks")
+    if packed is None:
+        return union, {}
+    if packed.shape[0] != frames:
+        raise ValueError("the track has {} frames, the image {}".format(packed.shape[0], frames))
+    seen = [obj for obj in range(packed.shape[1]) if bool(packed[:, obj].any())][:max_objects]
+    layers = {}
+    for number, obj in enumerate(seen, 1):
+        layer = torch.empty(frames, height, width)
+        for index in range(frames):
+            low = _unpack(packed[index, obj]).float()[None, None]
+            layer[index] = F.interpolate(low, size=(height, width), mode="bilinear", align_corners=False)[0, 0].clamp(0, 1).cpu()
+        torch.maximum(union, layer, out=union)
+        layers["obj{}".format(number)] = layer
+    return union, layers
+
+
+def _box(x, radius):
+    import torch.nn.functional as F
+
+    return F.avg_pool2d(x, 2 * radius + 1, stride=1, padding=radius, count_include_pad=False)
+
+
+def _guided(guide, sources, radius, eps):
+    import torch
+
+    frames, height, width = guide.shape[:3]
+    device = _device()
+    weights = torch.tensor(LUMA, dtype=torch.float32, device=device)
+    outputs = [torch.empty(frames, height, width) for _ in sources]
+    for index in range(frames):
+        rgb = guide[index, ..., :3].to(device=device, dtype=torch.float32)
+        lum = torch.nan_to_num(rgb @ weights, nan=0.0, posinf=1.0, neginf=0.0).clamp(0, 1)[None, None]
+        mean_i = _box(lum, radius)
+        var_i = _box(lum * lum, radius) - mean_i * mean_i
+        for source, output in zip(sources, outputs):
+            p = source[index].to(device=device, dtype=torch.float32)[None, None]
+            mean_p = _box(p, radius)
+            a = (_box(lum * p, radius) - mean_i * mean_p) / (var_i + eps)
+            b = mean_p - a * mean_i
+            output[index] = (_box(a, radius) * lum + _box(b, radius)).clamp(0, 1)[0, 0].cpu()
+    return outputs
+
+
+class OnCloudTrackObjects:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "track_data": ("SAM3_TRACK_DATA",),
+                "image": ("IMAGE",),
+                "max_objects": ("INT", {"default": 4, "min": 1, "max": 8}),
+            }
+        }
+
+    RETURN_TYPES = ("MASK", LAYERS)
+    RETURN_NAMES = ("mask", "layers")
+    FUNCTION = "track"
+    CATEGORY = "OnCloud/matte"
+
+    def track(self, track_data, image, max_objects):
+        frames, height, width = image.shape[:3]
+        return _track(track_data, frames, height, width, max_objects)
+
+
+class OnCloudGuidedFilter:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "guide": ("IMAGE",),
+                "mask": ("MASK",),
+                "radius_at_4k": ("INT", {"default": 8, "min": 1, "max": 256}),
+                "eps": ("FLOAT", {"default": 1e-4, "min": 1e-8, "max": 1.0, "step": 1e-5}),
+            },
+            "optional": {"layers": (LAYERS,)},
+        }
+
+    RETURN_TYPES = ("MASK", LAYERS)
+    RETURN_NAMES = ("mask", "layers")
+    FUNCTION = "filter"
+    CATEGORY = "OnCloud/matte"
+
+    def filter(self, guide, mask, radius_at_4k, eps, layers=None):
+        shape = tuple(guide.shape[:3])
+        names = list(layers or {})
+        sources = [_stack(mask, "mask")] + [_stack(layers[key], "layer " + key) for key in names]
+        for label, source in zip(["mask"] + names, sources):
+            if tuple(source.shape) != shape:
+                raise ValueError("{} {} does not match the guide {}".format(label, tuple(source.shape), shape))
+        radius = max(2, round(radius_at_4k * shape[2] / 3840))
+        outputs = _guided(guide, sources, radius, eps)
+        return (outputs[0], dict(zip(names, outputs[1:])))
+
+
 NODE_CLASS_MAPPINGS = {
     "OnCloudPlate": OnCloudPlate,
     "OnCloudMatte": OnCloudMatte,
@@ -239,6 +376,8 @@ NODE_CLASS_MAPPINGS = {
     "OnCloudRender": OnCloudRender,
     "OnCloudLoadEXRSequence": OnCloudLoadEXRSequence,
     "OnCloudSaveEXRSequence": OnCloudSaveEXRSequence,
+    "OnCloudTrackObjects": OnCloudTrackObjects,
+    "OnCloudGuidedFilter": OnCloudGuidedFilter,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -250,6 +389,8 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "OnCloudRender": "OnCloud · Render",
     "OnCloudLoadEXRSequence": "OnCloud · Load EXR sequence",
     "OnCloudSaveEXRSequence": "OnCloud · Save EXR sequence",
+    "OnCloudTrackObjects": "OnCloud · Track Objects",
+    "OnCloudGuidedFilter": "OnCloud · Guided Matte Edge",
 }
 
 MARKERS = {"OnCloudPlate": "plate", "OnCloudMatte": "matte", "OnCloudObject": "object", "OnCloudNumber": "number", "OnCloudLoadVersion": "version"}
