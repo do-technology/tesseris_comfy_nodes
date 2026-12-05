@@ -14,7 +14,7 @@ by commit and loads no other custom node.
 | OnCloud · Load version | OnCloud | Loads one pack of an OnCloud version; the folder is resolved by the runner or the Importer |
 | OnCloud · Render | OnCloud | The single output of a preset: writes an EXR sequence with the studio frame numbers, the declared channel layout (`rgb`, `rgba`, `z`, `a`), half or float pixels and `oncloud:*` provenance attributes. With the `a` layout, optional `layers` are written as extra channels `<name>.A` after `A`, in key order |
 | OnCloud · Track Objects | OnCloud/matte | Turns SAM3 track data into a soft matte at plate size: the union (`mask`) and one layer per tracked object (`obj1`, `obj2`, ..., at most `max_objects`, objects never seen are left out) |
-| OnCloud · Guided Matte Edge | OnCloud/matte | Guided filter that snaps a matte (and each layer) to the luminance of the guide image; radius `max(2, round(radius_at_4k * width / 3840))`, `eps` regularisation, results clamped to 0..1 |
+| OnCloud · Guided Matte Edge | OnCloud/matte | Guided filter that snaps a matte (and each layer) to the luminance of the guide image; with layers the output mask is the max of the filtered layers; radius `max(2, round(radius_at_4k * width / 3840))`, `eps` regularisation, results clamped to 0..1 |
 | OnCloud · Load EXR sequence | OnCloud/exr | Float EXR sequence loader (the core `LoadImage` reads 8-bit through Pillow) |
 | OnCloud · Save EXR sequence | OnCloud/exr | Float or half EXR sequence writer |
 
@@ -28,4 +28,5 @@ Matte layers travel between nodes as `ONCLOUD_LAYERS`: a dict from layer name to
 
 Requirements inside the engine: `numpy`, `torch`, `OpenImageIO` (Python bindings). The unit tests run with
 `PYTHONPATH=python python -m unittest discover -s tests`; with only the standard library the matte and layer tests are
-skipped, so run them with the engine's Python, which has `torch`, `numpy` and `OpenImageIO`.
+skipped, so run them with the engine's Python, which has `torch`, `numpy` and `OpenImageIO`. CI installs the engine's
+versions of the three (CPU torch) on Python 3.12 and runs every test.

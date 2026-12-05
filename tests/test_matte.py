@@ -95,6 +95,22 @@ class GuidedFilterTest(unittest.TestCase):
         self.assertLess(float(out[0, 20, 10]), 0.05)
         self.assertLess(float(out[0, 20, 29]), float(mask[0, 20, 29]))
 
+    def test_with_layers_the_mask_is_the_max_of_the_filtered_layers(self):
+        import torch
+
+        guide = torch.rand(2, 24, 32, 3)
+        left = torch.zeros(2, 24, 32)
+        left[:, 4:20, 2:16] = 1.0
+        right = torch.zeros(2, 24, 32)
+        right[:, 4:20, 16:30] = 1.0
+        mask = torch.maximum(left, right)
+        out, layers = nodes.OnCloudGuidedFilter().filter(guide, mask, 8, 1e-4, {"obj1": left, "obj2": right})
+        self.assertEqual(list(layers), ["obj1", "obj2"])
+        self.assertTrue(torch.equal(out, torch.maximum(layers["obj1"], layers["obj2"])))
+        alone, _ = nodes.OnCloudGuidedFilter().filter(guide, mask, 8, 1e-4)
+        self.assertFalse(torch.equal(alone, out))
+        self.assertTrue(torch.equal(nodes.OnCloudGuidedFilter().filter(guide, mask, 8, 1e-4, {})[0], alone))
+
     def test_radius_scales_with_width_and_never_below_two(self):
         import torch
 

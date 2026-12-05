@@ -356,6 +356,8 @@ class OnCloudGuidedFilter:
     CATEGORY = "OnCloud/matte"
 
     def filter(self, guide, mask, radius_at_4k, eps, layers=None):
+        import torch
+
         shape = tuple(guide.shape[:3])
         names = list(layers or {})
         sources = [_stack(mask, "mask")] + [_stack(layers[key], "layer " + key) for key in names]
@@ -363,8 +365,13 @@ class OnCloudGuidedFilter:
             if tuple(source.shape) != shape:
                 raise ValueError("{} {} does not match the guide {}".format(label, tuple(source.shape), shape))
         radius = max(2, round(radius_at_4k * shape[2] / 3840))
-        outputs = _guided(guide, sources, radius, eps)
-        return (outputs[0], dict(zip(names, outputs[1:])))
+        if not names:
+            return (_guided(guide, sources, radius, eps)[0], {})
+        outputs = _guided(guide, sources[1:], radius, eps)
+        union = outputs[0].clone()
+        for output in outputs[1:]:
+            torch.maximum(union, output, out=union)
+        return (union, dict(zip(names, outputs)))
 
 
 NODE_CLASS_MAPPINGS = {
