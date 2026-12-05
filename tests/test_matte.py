@@ -11,11 +11,15 @@ OIIO = TORCH and importlib.util.find_spec("OpenImageIO") is not None
 
 
 def pack(masks):
-    import torch
+    try:
+        from comfy.ldm.sam3.tracker import pack_masks
+    except Exception:
+        import torch
 
-    binary = masks > 0
-    shifts = torch.arange(8, device=masks.device)
-    return (binary.view(*masks.shape[:-1], -1, 8) * (1 << shifts)).sum(-1).byte()
+        binary = masks > 0
+        shifts = torch.arange(8, device=masks.device)
+        return (binary.view(*masks.shape[:-1], -1, 8) * (1 << shifts)).sum(-1).byte()
+    return pack_masks(masks)
 
 
 def track_data(low):
@@ -56,13 +60,20 @@ class TrackObjectsTest(unittest.TestCase):
         soft = layers["obj1"][0]
         self.assertTrue(bool(((soft > 0) & (soft < 1)).any()))
 
-    def test_max_objects_and_empty_track(self):
+    def test_max_objects_caps_layers_not_the_union(self):
         import torch
 
         image = torch.zeros(3, 16, 16, 3)
+        full, _ = nodes.OnCloudTrackObjects().track(track_data(self.low()), image, 4)
         mask, layers = nodes.OnCloudTrackObjects().track(track_data(self.low()), image, 1)
         self.assertEqual(list(layers), ["obj1"])
-        self.assertTrue(torch.equal(mask, layers["obj1"]))
+        self.assertTrue(torch.equal(mask, full))
+        self.assertFalse(torch.equal(mask, layers["obj1"]))
+
+    def test_empty_track(self):
+        import torch
+
+        image = torch.zeros(3, 16, 16, 3)
         mask, layers = nodes.OnCloudTrackObjects().track({"packed_masks": None, "n_frames": 3, "scores": []}, image, 4)
         self.assertEqual(layers, {})
         self.assertEqual(tuple(mask.shape), (3, 16, 16))
@@ -95,6 +106,18 @@ class GuidedFilterTest(unittest.TestCase):
         self.assertLess(float(out[0, 20, 10]), 0.05)
         self.assertLess(float(out[0, 20, 29]), float(mask[0, 20, 29]))
 
+    def test_guide_above_one_is_clamped(self):
+        import torch
+
+        mask = torch.zeros(1, 24, 32)
+        mask[:, :, 14:] = 1.0
+        bright = torch.zeros(1, 24, 32, 3)
+        bright[:, :, 16:] = 6.0
+        unit = bright.clamp(0, 1)
+        out_bright, _ = nodes.OnCloudGuidedFilter().filter(bright, mask, 8, 1e-4)
+        out_unit, _ = nodes.OnCloudGuidedFilter().filter(unit, mask, 8, 1e-4)
+        self.assertTrue(torch.equal(out_bright, out_unit))
+
     def test_with_layers_the_mask_is_the_max_of_the_filtered_layers(self):
         import torch
 
@@ -110,6 +133,27 @@ class GuidedFilterTest(unittest.TestCase):
         alone, _ = nodes.OnCloudGuidedFilter().filter(guide, mask, 8, 1e-4)
         self.assertFalse(torch.equal(alone, out))
         self.assertTrue(torch.equal(nodes.OnCloudGuidedFilter().filter(guide, mask, 8, 1e-4, {})[0], alone))
+        without_mask, _ = nodes.OnCloudGuidedFilter().filter(guide, layers={"obj1": left, "obj2": right})
+        self.assertTrue(torch.equal(without_mask, out))
+
+    def test_mask_must_be_the_union_of_the_layers(self):
+        import torch
+
+        guide = torch.zeros(1, 8, 8, 3)
+        layer = torch.zeros(1, 8, 8)
+        layer[:, 2:6, 2:6] = 1.0
+        nodes.OnCloudGuidedFilter().filter(guide, layer + 5e-7 * (layer == 0), layers={"obj1": layer})
+        with self.assertRaises(ValueError):
+            nodes.OnCloudGuidedFilter().filter(guide, torch.ones(1, 8, 8), layers={"obj1": layer})
+
+    def test_mask_or_layers_required(self):
+        import torch
+
+        with self.assertRaises(ValueError):
+            nodes.OnCloudGuidedFilter().filter(torch.zeros(1, 8, 8, 3))
+        with self.assertRaises(ValueError):
+            nodes.OnCloudGuidedFilter().filter(torch.zeros(1, 8, 8, 3), layers={})
+        self.assertIn("mask", nodes.OnCloudGuidedFilter.INPUT_TYPES()["optional"])
 
     def test_radius_scales_with_width_and_never_below_two(self):
         import torch
@@ -136,13 +180,14 @@ class GuidedFilterTest(unittest.TestCase):
 
 @unittest.skipUnless(TORCH, "needs torch and numpy (run with the engine python)")
 class RenderLayersTest(unittest.TestCase):
-    def render(self, channels, layers, **extra):
+    def render(self, channels, layers, frames=2):
         import torch
 
         calls = []
-        mask = torch.full((2, 4, 6), 0.5)
-        with mock.patch.object(exr, "write", lambda path, pixels, ch, pt, attrs, names=(): calls.append((os.path.basename(path), pixels, tuple(names)))):
-            nodes.OnCloudRender().render(tempfile.mkdtemp(), "m", 1001, channels, "half", 4, mask=mask, layers=layers, **extra)
+        mask = torch.full((frames, 4, 6), 0.5)
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(exr, "write", lambda path, pixels, ch, pt, attrs, names=(): calls.append((os.path.basename(path), pixels, tuple(names)))):
+                nodes.OnCloudRender().render(folder, "m", 1001, channels, "half", 4, mask=mask, layers=layers)
         return calls
 
     def test_layers_become_named_alpha_channels_in_key_order(self):
@@ -168,24 +213,38 @@ class RenderLayersTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.render("a", {"obj1": torch.zeros(3, 4, 6)})
 
+    def test_empty_or_duplicate_layer_names_refused(self):
+        import torch
+
+        for key in ("", "  "):
+            with self.assertRaises(ValueError):
+                self.render("a", {key: torch.zeros(2, 4, 6)})
+        with self.assertRaises(ValueError):
+            exr.channel_names("a", ["obj1.A", "obj1.A"])
+        with self.assertRaises(ValueError):
+            exr.channel_names("a", ["A"])
+        with self.assertRaises(ValueError):
+            exr.channel_names("a", [""])
+        self.assertEqual(exr.channel_names("a", ["obj1.A"]), ("A", "obj1.A"))
+
     def test_layers_stay_inside_the_job_root(self):
         import torch
 
-        os.environ["TESSERIS_COMFY_JOB_ROOT"] = tempfile.mkdtemp()
-        try:
-            with self.assertRaises(ValueError):
-                self.render("a", {"obj1": torch.zeros(2, 4, 6)})
-        finally:
-            del os.environ["TESSERIS_COMFY_JOB_ROOT"]
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.dict(os.environ, {"TESSERIS_COMFY_JOB_ROOT": root}):
+                with self.assertRaises(ValueError):
+                    self.render("a", {"obj1": torch.zeros(2, 4, 6)})
 
     @unittest.skipUnless(OIIO, "needs OpenImageIO (run with the engine python)")
     def test_written_file_carries_layer_channels(self):
         import OpenImageIO as oiio
         import torch
 
-        folder = tempfile.mkdtemp()
-        nodes.OnCloudRender().render(folder, "m", 1001, "a", "half", 4, mask=torch.full((1, 4, 6), 0.5), layers={"obj1": torch.ones(1, 4, 6)})
-        spec = oiio.ImageInput.open(os.path.join(folder, "m.1001.exr")).spec()
+        with tempfile.TemporaryDirectory() as folder:
+            nodes.OnCloudRender().render(folder, "m", 1001, "a", "half", 4, mask=torch.full((1, 4, 6), 0.5), layers={"obj1": torch.ones(1, 4, 6)})
+            image = oiio.ImageInput.open(os.path.join(folder, "m.1001.exr"))
+            spec = image.spec()
+            image.close()
         self.assertEqual(list(spec.channelnames), ["A", "obj1.A"])
         self.assertEqual(spec.format, oiio.TypeDesc("half"))
 

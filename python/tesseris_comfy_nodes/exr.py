@@ -64,6 +64,13 @@ def attributes(raw):
     return out
 
 
+def channel_names(channels, layers=()):
+    names = CHANNELS[channels] + tuple(layers)
+    if any(not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
+        raise ValueError("channel names must be unique and not empty: {}".format(", ".join(repr(name) for name in names)))
+    return names
+
+
 def read(path):
     import numpy as np
     import OpenImageIO as oiio
@@ -83,7 +90,7 @@ def write(path, pixels, channels, pixel_type, extra, layers=()):
     import numpy as np
     import OpenImageIO as oiio
 
-    names = CHANNELS[channels] + tuple(layers)
+    names = channel_names(channels, layers)
     if pixels.shape[2] != len(names):
         raise ValueError("{} channels for layout {}".format(pixels.shape[2], channels))
     spec = oiio.ImageSpec(pixels.shape[1], pixels.shape[0], len(names), oiio.HALF if pixel_type == "half" else oiio.FLOAT)

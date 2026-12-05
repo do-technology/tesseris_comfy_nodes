@@ -6,6 +6,7 @@ from . import exr
 FRAMES = "ONCLOUD_FRAMES"
 LAYERS = "ONCLOUD_LAYERS"
 LUMA = (0.2126, 0.7152, 0.0722)
+GUIDE_TIP = "The guide must be a display-encoded image (0..1), such as the exposure-lifted display plate the runner feeds; its Rec.709 luminance is clamped to 0..1."
 SEQUENCE = {
     "directory": ("STRING", {"default": ""}),
     "start": ("INT", {"default": 0, "min": 0, "max": 100000000}),
@@ -167,6 +168,10 @@ def _save(directory, name, first_frame, channels, pixel_type, pad, images, mask,
     names = list(layers or {})
     if names and channels != "a":
         raise ValueError("layers need the a layout, not {}".format(channels))
+    if any(not isinstance(key, str) or not key.strip() for key in names):
+        raise ValueError("layer names must not be empty")
+    layer_channels = [key + ".A" for key in names]
+    exr.channel_names(channels, layer_channels)
     if channels in ("z", "a"):
         data = (mask[..., None] if mask is not None else images[..., :1]).detach().cpu().float().numpy()
     elif images is None:
@@ -201,7 +206,7 @@ def _save(directory, name, first_frame, channels, pixel_type, pad, images, mask,
 
             pixels = np.concatenate([pixels] + [stack[index].detach().cpu().float().numpy()[..., None] for stack in stacks], axis=-1)
         path = exr.target(directory, name, number, pad)
-        exr.write(path, pixels, channels, pixel_type, extra, [key + ".A" for key in names])
+        exr.write(path, pixels, channels, pixel_type, extra, layer_channels)
         written.append(os.path.basename(path))
     return written
 
@@ -277,15 +282,16 @@ def _track(track_data, frames, height, width, max_objects):
         return union, {}
     if packed.shape[0] != frames:
         raise ValueError("the track has {} frames, the image {}".format(packed.shape[0], frames))
-    seen = [obj for obj in range(packed.shape[1]) if bool(packed[:, obj].any())][:max_objects]
-    layers = {}
-    for number, obj in enumerate(seen, 1):
-        layer = torch.empty(frames, height, width)
-        for index in range(frames):
-            low = _unpack(packed[index, obj]).float()[None, None]
-            layer[index] = F.interpolate(low, size=(height, width), mode="bilinear", align_corners=False)[0, 0].clamp(0, 1).cpu()
-        torch.maximum(union, layer, out=union)
-        layers["obj{}".format(number)] = layer
+    seen = [obj for obj in range(packed.shape[1]) if bool(packed[:, obj].any())]
+    layers = {"obj{}".format(number): torch.zeros(frames, height, width) for number in range(1, min(len(seen), max_objects) + 1)}
+    device = _device()
+    for index in range(frames):
+        for position, obj in enumerate(seen):
+            low = _unpack(packed[index, obj].to(device)).float()[None, None]
+            alpha = F.interpolate(low, size=(height, width), mode="bilinear", align_corners=False)[0, 0].clamp(0, 1).cpu()
+            union[index] = torch.maximum(union[index], alpha)
+            if position < max_objects:
+                layers["obj{}".format(position + 1)][index] = alpha
     return union, layers
 
 
@@ -306,7 +312,7 @@ def _guided(guide, sources, radius, eps):
         rgb = guide[index, ..., :3].to(device=device, dtype=torch.float32)
         lum = torch.nan_to_num(rgb @ weights, nan=0.0, posinf=1.0, neginf=0.0).clamp(0, 1)[None, None]
         mean_i = _box(lum, radius)
-        var_i = _box(lum * lum, radius) - mean_i * mean_i
+        var_i = (_box(lum * lum, radius) - mean_i * mean_i).clamp_min(0)
         for source, output in zip(sources, outputs):
             p = source[index].to(device=device, dtype=torch.float32)[None, None]
             mean_p = _box(p, radius)
@@ -342,32 +348,46 @@ class OnCloudGuidedFilter:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "guide": ("IMAGE",),
-                "mask": ("MASK",),
+                "guide": ("IMAGE", {"tooltip": GUIDE_TIP}),
                 "radius_at_4k": ("INT", {"default": 8, "min": 1, "max": 256}),
                 "eps": ("FLOAT", {"default": 1e-4, "min": 1e-8, "max": 1.0, "step": 1e-5}),
             },
-            "optional": {"layers": (LAYERS,)},
+            "optional": {"mask": ("MASK",), "layers": (LAYERS,)},
         }
 
     RETURN_TYPES = ("MASK", LAYERS)
     RETURN_NAMES = ("mask", "layers")
     FUNCTION = "filter"
     CATEGORY = "OnCloud/matte"
+    DESCRIPTION = "Snaps a matte and its layers to the edges of the guide. " + GUIDE_TIP
 
-    def filter(self, guide, mask, radius_at_4k, eps, layers=None):
+    def filter(self, guide, mask=None, radius_at_4k=8, eps=1e-4, layers=None):
         import torch
 
         shape = tuple(guide.shape[:3])
         names = list(layers or {})
-        sources = [_stack(mask, "mask")] + [_stack(layers[key], "layer " + key) for key in names]
-        for label, source in zip(["mask"] + names, sources):
+        if mask is None and not names:
+            raise ValueError("connect a mask or layers")
+        sources = [_stack(layers[key], "layer " + key) for key in names]
+        labels = list(names)
+        if mask is not None:
+            sources.insert(0, _stack(mask, "mask"))
+            labels.insert(0, "mask")
+        for label, source in zip(labels, sources):
             if tuple(source.shape) != shape:
                 raise ValueError("{} {} does not match the guide {}".format(label, tuple(source.shape), shape))
         radius = max(2, round(radius_at_4k * shape[2] / 3840))
         if not names:
             return (_guided(guide, sources, radius, eps)[0], {})
-        outputs = _guided(guide, sources[1:], radius, eps)
+        if mask is not None:
+            for index in range(shape[0]):
+                expected = sources[1][index].float()
+                for source in sources[2:]:
+                    expected = torch.maximum(expected, source[index].float())
+                if float((sources[0][index].float() - expected).abs().max()) > 1e-6:
+                    raise ValueError("mask is not the union of the layers at frame index {}".format(index))
+            sources = sources[1:]
+        outputs = _guided(guide, sources, radius, eps)
         union = outputs[0].clone()
         for output in outputs[1:]:
             torch.maximum(union, output, out=union)
