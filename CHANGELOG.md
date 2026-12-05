@@ -9,6 +9,24 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 ## [Unreleased]
 
 
+## [0.2.0] - 2026-12-05
+
+### Added
+
+- OnCloud · Track Objects: a soft matte per tracked object from SAM3 tracking, plus their union, at plate size.
+- OnCloud · Guided Matte Edge: snaps matte edges to the plate with a guided filter.
+- OnCloud · Render writes matte layers as extra `<name>.A` channels next to `A`.
+
+#### Tech
+
+- New `ONCLOUD_LAYERS` type: a dict of named `MASK` tensors `[frames, height, width]`, in track order (`obj1`, `obj2`, ...).
+- Track Objects unpacks the bit-packed SAM3 masks frame by frame on the compute device and upsamples them bilinearly to the image size; objects never seen are omitted. The union covers every seen object; `max_objects` caps only the layers.
+- Guided Matte Edge filters each layer and, when layers are given, outputs their max as the mask (so `A` is always the union of the `objN.A` channels); without layers it filters the mask itself. `mask` is optional with layers; a connected mask that is not the max of the layers (within 1e-6) is refused.
+- Guided Matte Edge expects a display-encoded guide (0..1) and uses its Rec.709 luminance clamped to 0..1, radius `max(2, round(radius_at_4k * width / 3840))`, box filters via `avg_pool2d`, frame by frame.
+- Render refuses `layers` with a layout other than `a`, layers whose shape does not match the mask, and empty or duplicate channel names.
+- The matte tests need torch and numpy; they are skipped with the standard library only. CI installs CPU torch 2.14.1, numpy 2.2.6 and OpenImageIO 3.2.3.0 (the engine's versions) on Python 3.12 on a GitHub-hosted runner (the repository is public, so it never uses the org's self-hosted runners), from the hash-pinned `requirements-ci.txt`.
+
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
