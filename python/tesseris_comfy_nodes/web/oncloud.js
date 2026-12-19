@@ -148,6 +148,7 @@ function setWidget(node, name, value) {
 
 const HANDLERS = {
   "graph.get": async () => ({ workflow: app.graph.serialize() }),
+  "graph.prompt": async () => ({ prompt: (await app.graphToPrompt()).output }),
   "graph.load": async ({ workflow }) => {
     await app.loadGraphData(workflow);
     return { loaded: true };

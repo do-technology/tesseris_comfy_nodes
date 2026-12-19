@@ -65,6 +65,12 @@ class FrontendTest(unittest.TestCase):
         self.assertEqual(order, ["changeContext", "sceneBuilder", "openFile", "saveFile", "import", "render", "update",
                                  "submit", "openFolder", "copyPath", "sendToFarm", "savePreset", "support"])
 
+    def test_every_op_the_workstation_host_sends_has_a_handler(self):
+        handlers = self.source().split("const HANDLERS = {", 1)[1]
+        for op in ("graph.get", "graph.prompt", "graph.load", "nodes.load_versions", "node.add_load_version",
+                   "node.set_version", "context.changed", "toast"):
+            self.assertIn('"%s":' % op, handlers, op)
+
     def test_every_menu_command_exists_in_both_languages(self):
         import re
         source = self.source()
