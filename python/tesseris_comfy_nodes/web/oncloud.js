@@ -137,6 +137,7 @@ function loadVersionNodes() {
     id: node.id,
     version: node.widgets?.find((w) => w.name === "version")?.value,
     pack: node.widgets?.find((w) => w.name === "pack")?.value,
+    directory: node.widgets?.find((w) => w.name === "directory")?.value,
   }));
 }
 
@@ -152,20 +153,23 @@ const HANDLERS = {
     return { loaded: true };
   },
   "nodes.load_versions": async () => ({ nodes: loadVersionNodes() }),
-  "node.add_load_version": async ({ version, pack }) => {
+  "node.add_load_version": async ({ version, pack, directory, start, count }) => {
     const node = LiteGraph.createNode("OnCloudLoadVersion");
-    setWidget(node, "version", version);
-    setWidget(node, "pack", pack);
+    for (const [name, value] of Object.entries({ version, pack, directory, start, count })) {
+      if (value !== undefined) setWidget(node, name, value);
+    }
     const [x, y] = app.canvas?.graph_mouse || [100, 100];
     node.pos = [x, y];
     app.graph.add(node);
     app.graph.setDirtyCanvas(true, true);
     return { id: node.id };
   },
-  "node.set_version": async ({ id, version }) => {
+  "node.set_version": async ({ id, version, pack, directory }) => {
     const node = app.graph.getNodeById(id);
     if (!node) throw new Error("no node " + id);
-    setWidget(node, "version", version);
+    for (const [name, value] of Object.entries({ version, pack, directory })) {
+      if (value !== undefined) setWidget(node, name, value);
+    }
     app.graph.setDirtyCanvas(true, true);
     return { id };
   },
