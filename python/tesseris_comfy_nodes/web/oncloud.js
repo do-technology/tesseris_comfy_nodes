@@ -438,6 +438,14 @@ const HANDLERS = {
     app.graph.setDirtyCanvas(true, true);
     return { id };
   },
+  "node.focus": async ({ id }) => {
+    const node = app.graph.getNodeById(Number(id)) || app.graph.getNodeById(id);
+    if (!node) throw new Error("no node " + id);
+    app.canvas.selectNode(node);
+    if (app.canvas.centerOnNode) app.canvas.centerOnNode(node);
+    app.graph.setDirtyCanvas(true, true);
+    return { id };
+  },
   "context.changed": async () => {
     await refresh();
     return {};
