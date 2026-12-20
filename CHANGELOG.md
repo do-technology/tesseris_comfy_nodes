@@ -9,6 +9,14 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 ## [Unreleased]
 
 
+## [0.3.1] - 2026-12-20
+
+### Removed
+
+- The audit proxy guard (aiohttp middleware) moved out of the nodes into the tesseris_comfy engine launcher, so the
+  nodes add nothing to the ComfyUI server and pass the admission scan.
+
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
