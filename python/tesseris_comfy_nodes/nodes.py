@@ -115,14 +115,15 @@ class OnCloudNumber:
 class OnCloudLoadVersion:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": dict({"version": ("STRING", {"default": ""}), "pack": ("STRING", {"default": "_exr"})}, **SEQUENCE)}
+        return {"required": dict({"version": ("STRING", {"default": ""}), "pack": ("STRING", {"default": "_exr"})}, **SEQUENCE),
+                "optional": {"source": ("STRING", {"default": ""})}}
 
     RETURN_TYPES = ("IMAGE", "MASK", FRAMES, "INT")
     RETURN_NAMES = ("images", "mask", "frames", "first_frame")
     FUNCTION = "load"
     CATEGORY = "OnCloud"
 
-    def load(self, version, pack, directory, start, count):
+    def load(self, version, pack, directory, start, count, source=""):
         if not version.strip():
             raise ValueError("no version selected")
         stacked, frames, names = _load(directory, start, count)
@@ -220,6 +221,12 @@ SAVE = {
     "padding": ("INT", {"default": 4, "min": 1, "max": 10}),
 }
 OPTIONAL = {"images": ("IMAGE",), "mask": ("MASK",), "frames": (FRAMES,)}
+WORKSTATION = {
+    "description": ("STRING", {"default": "comfy", "tooltip": "Description of the version the Run renders into."}),
+    "each_run": (["new pack", "overwrite"], {"tooltip": "Create new pack each Run, or render over the newest pack."}),
+    "version": ("STRING", {"default": "", "tooltip": "Empty: the version linked to the workfile's number."}),
+    "colorspace": ("STRING", {"default": "ACEScg"}),
+}
 
 
 class OnCloudRender:
@@ -227,7 +234,8 @@ class OnCloudRender:
     def INPUT_TYPES(cls):
         return {
             "required": dict(SAVE),
-            "optional": dict(OPTIONAL, attributes=("STRING", {"default": "{}", "multiline": True}), layers=(LAYERS,)),
+            "optional": dict(OPTIONAL, attributes=("STRING", {"default": "{}", "multiline": True}), layers=(LAYERS,),
+                             **WORKSTATION),
         }
 
     RETURN_TYPES = ()
@@ -235,7 +243,8 @@ class OnCloudRender:
     OUTPUT_NODE = True
     CATEGORY = "OnCloud"
 
-    def render(self, directory, name, first_frame, channels, pixel_type, padding, images=None, mask=None, frames=None, attributes="{}", layers=None):
+    def render(self, directory, name, first_frame, channels, pixel_type, padding, images=None, mask=None, frames=None, attributes="{}", layers=None,
+               **_workstation):
         written = _save(directory, name, first_frame, channels, pixel_type, padding, images, mask, frames, exr.attributes(attributes), layers)
         return {"ui": {"oncloud_render": [{"directory": directory, "name": name, "files": len(written), "first": written[0], "last": written[-1]}]}}
 

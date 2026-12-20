@@ -9,7 +9,7 @@ from tesseris_comfy_nodes import exr
 
 class SmokeTest(unittest.TestCase):
     def test_import_and_version(self):
-        self.assertEqual(pkg.__version__, "0.2.0")
+        self.assertEqual(pkg.__version__, "0.3.0")
 
     def test_every_node_declares_comfy_api(self):
         for name, node in pkg.NODE_CLASS_MAPPINGS.items():
@@ -18,6 +18,68 @@ class SmokeTest(unittest.TestCase):
             self.assertIn(name, pkg.NODE_DISPLAY_NAME_MAPPINGS)
         self.assertLessEqual(set(pkg.MARKERS) | set(pkg.OUTPUTS), set(pkg.NODE_CLASS_MAPPINGS))
         self.assertTrue(pkg.NODE_CLASS_MAPPINGS["OnCloudRender"].OUTPUT_NODE)
+
+
+class ProxyGuardTest(unittest.TestCase):
+
+    def test_only_requests_with_the_proxy_secret_reach_comfyui(self):
+        import asyncio
+        try:
+            from aiohttp.test_utils import make_mocked_request
+        except ImportError:
+            self.skipTest("aiohttp is not installed")
+        middleware = pkg.proxy_only_middleware("s3cret")
+
+        async def handler(request):
+            return "engine"
+
+        async def run(headers):
+            return await middleware(make_mocked_request("GET", "/prompt", headers=headers), handler)
+
+        loop = asyncio.new_event_loop()
+        try:
+            self.assertEqual(loop.run_until_complete(run({pkg.PROXY_SECRET_HEADER: "s3cret"})), "engine")
+            self.assertEqual(loop.run_until_complete(run({})).status, 403)
+            self.assertEqual(loop.run_until_complete(run({pkg.PROXY_SECRET_HEADER: "nope"})).status, 403)
+        finally:
+            loop.close()
+
+    def test_no_guard_without_the_secret(self):
+        import os
+        os.environ.pop(pkg.PROXY_SECRET_ENV, None)
+        self.assertFalse(pkg._install_proxy_guard())
+
+
+class FrontendTest(unittest.TestCase):
+    """REQ-49: the OnCloud menu of the workstation frontend, in the approved order."""
+
+    def source(self):
+        folder = os.path.join(os.path.dirname(pkg.__file__), pkg.WEB_DIRECTORY)
+        with open(os.path.join(folder, "oncloud.js"), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_menu_order(self):
+        import re
+        menu = self.source().split("const MENU = [", 1)[1].split("];", 1)[0]
+        order = [c for group in re.findall(r"commands: \[([^\]]*)\]", menu) for c in re.findall(r'"oncloud\.(\w+)"', group)]
+        self.assertEqual(order, ["changeContext", "sceneBuilder", "openFile", "saveFile", "import", "render", "update",
+                                 "submit", "openFolder", "copyPath", "sendToFarm", "savePreset", "support"])
+
+    def test_every_op_the_workstation_host_sends_has_a_handler(self):
+        handlers = self.source().split("const HANDLERS = {", 1)[1]
+        for op in ("graph.get", "graph.prompt", "graph.load", "nodes.load_versions", "node.add_load_version",
+                   "node.set_version", "context.changed", "toast"):
+            self.assertIn('"%s":' % op, handlers, op)
+
+    def test_every_menu_command_exists_in_both_languages(self):
+        import re
+        source = self.source()
+        keys = re.findall(r'\["oncloud\.\w+", "(\w+)"', source)
+        english = source.split("en: {", 1)[1].split("},", 1)[0]
+        spanish = source.split("es: {", 1)[1].split("},", 1)[0]
+        for key in keys:
+            self.assertIn(key + ":", english, key)
+            self.assertIn(key + ":", spanish, key)
 
 
 class SequenceTest(unittest.TestCase):
