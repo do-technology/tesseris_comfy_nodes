@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
 
 const LANG = (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
 const TEXT = {
@@ -10,6 +11,20 @@ const TEXT = {
     details: "Details", browser: "Open in Project Browser", noContext: "No task yet: choose one with Change Context…",
     file: "File", entity: "Entity", task: "Task", project: "Project", frames: "Frames", status: "Status",
     copied: "Path copied", failed: "OnCloud could not do that: ",
+    version: "Version", follows: "follows", noVersion: "Save File first: the Run renders into the version of the workfile.",
+    noRender: "Add «OnCloud · Render» (OnCloud › Export › Render) to render into a version.",
+    publish: "1 · Publish", review: "2 · Review", finalize: "3 · Finalize", ready: "Ready", done: "Done",
+    notDone: "Not done", submitted: "Submitted", notSubmitted: "Not submitted", nextRun: "Next Run",
+    newPack: "new pack", overwrite: "overwrite", overwriteWarning: "The Run renders over its contents.",
+    eachRun: "Create new pack each Run", packs: "Packs in this version", noPacks: "No packs yet: Run renders the first.",
+    sameAs: "same settings as {pack}", firstPack: "first pack", graphChanged: "graph changed", modelsChanged: "models changed",
+    inputsChanged: "inputs changed", overwriteTitle: "Render over its contents?",
+    overwriteQuestion: "The folder of {pack} already exists. Render over its contents?", runCancelled: "Run cancelled: nothing was rendered.",
+    runDone: "{pack} rendered into {version} ({frames} frames)", runFailed: "The Run did not finish; nothing was registered.",
+    runCancelledEngine: "The Run was cancelled; nothing was registered.", pack: "Pack", provenance: "AI provenance",
+    kind: "Pack class", status: "Status", rendered: "Rendered", run: "Run", models: "Models", seed: "Seed",
+    params: "Parameters", graph: "Graph", inputs: "Inputs", aiClass: "AI class", workfile: "Workfile",
+    changes: "What changed", compare: "Compare with", openGraph: "Open graph", close: "Close",
   },
   es: {
     menu: "OnCloud", changeContext: "Cambiar contexto…", sceneBuilder: "Scene Builder", openFile: "Abrir archivo",
@@ -20,9 +35,24 @@ const TEXT = {
     noContext: "Aún no hay tarea: elige una con Cambiar contexto…", file: "Archivo", entity: "Entidad", task: "Tarea",
     project: "Proyecto", frames: "Fotogramas", status: "Estado", copied: "Ruta copiada",
     failed: "OnCloud no ha podido hacerlo: ",
+    version: "Versión", follows: "sigue a", noVersion: "Primero Guardar archivo: el Run renderiza en la versión del archivo de trabajo.",
+    noRender: "Añade «OnCloud · Render» (OnCloud › Exportar › Render) para renderizar en una versión.",
+    publish: "1 · Publicar", review: "2 · Revisión", finalize: "3 · Finalizar", ready: "Lista", done: "Hecho",
+    notDone: "Sin hacer", submitted: "Enviada", notSubmitted: "Sin enviar", nextRun: "Próximo Run",
+    newPack: "pack nuevo", overwrite: "sobrescribir", overwriteWarning: "El Run renderiza sobre su contenido.",
+    eachRun: "Crear un pack nuevo en cada Run", packs: "Packs de esta versión", noPacks: "Aún no hay packs: el Run renderiza el primero.",
+    sameAs: "mismos ajustes que {pack}", firstPack: "primer pack", graphChanged: "grafo cambiado",
+    modelsChanged: "modelos cambiados", inputsChanged: "entradas cambiadas", overwriteTitle: "¿Renderizar sobre su contenido?",
+    overwriteQuestion: "La carpeta de {pack} ya existe. ¿Renderizar sobre su contenido?", runCancelled: "Run cancelado: no se ha renderizado nada.",
+    runDone: "{pack} renderizado en {version} ({frames} fotogramas)", runFailed: "El Run no terminó; no se ha registrado nada.",
+    runCancelledEngine: "El Run se canceló; no se ha registrado nada.", pack: "Pack", provenance: "Procedencia IA",
+    kind: "Clase de pack", status: "Estado", rendered: "Renderizado", run: "Run", models: "Modelos", seed: "Semilla",
+    params: "Parámetros", graph: "Grafo", inputs: "Entradas", aiClass: "Clase IA", workfile: "Archivo de trabajo",
+    changes: "Qué ha cambiado", compare: "Comparar con", openGraph: "Abrir grafo", close: "Cerrar",
   },
 };
-const t = (key) => TEXT[LANG][key] || TEXT.en[key] || key;
+const t = (key, values) => Object.entries(values || {}).reduce((text, [name, value]) => text.replace("{" + name + "}", value),
+  TEXT[LANG][key] || TEXT.en[key] || key);
 
 async function oncloud(path, body) {
   const init = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -44,7 +74,7 @@ const COMMANDS = [
   ["oncloud.openFile", "openFile", tool("open_file")],
   ["oncloud.saveFile", "saveFile", tool("save_file")],
   ["oncloud.import", "import", tool("pack_browser")],
-  ["oncloud.render", "render", () => app.queuePrompt(0)],
+  ["oncloud.render", "render", () => addRender()],
   ["oncloud.update", "update", tool("updater")],
   ["oncloud.submit", "submit", tool("submit")],
   ["oncloud.openFolder", "openFolder", tool("open_folder")],
@@ -119,6 +149,239 @@ function renderPanel(element) {
     button(t("copyPath"), copyPath));
   if (current.browser_url) actions.append(button(t("browser"), () => window.open(current.browser_url, "_blank")));
   element.append(actions);
+  element.append(versionCard());
+}
+
+const AMBER = "#F2B24C";
+const CARD = "border:1px solid #2C5478;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px";
+
+function el(tag, css, text) {
+  const node = document.createElement(tag);
+  if (css) node.style.cssText = css;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderNode() {
+  return app.graph?._nodes?.find((node) => node.type === "OnCloudRender");
+}
+
+function widgetValue(node, name) {
+  return node?.widgets?.find((w) => w.name === name)?.value;
+}
+
+function renderInputs(node) {
+  return { description: widgetValue(node, "description"), each_run: widgetValue(node, "each_run"),
+    version: widgetValue(node, "version") };
+}
+
+function addRender() {
+  const node = LiteGraph.createNode("OnCloudRender");
+  const [x, y] = app.canvas?.graph_mouse || [400, 100];
+  node.pos = [x, y];
+  app.graph.add(node);
+  app.graph.setDirtyCanvas(true, true);
+  watchRender(node);
+  refreshVersion();
+}
+
+function watchRender(node) {
+  for (const name of ["description", "each_run", "version"]) {
+    const widget = node?.widgets?.find((w) => w.name === name);
+    if (!widget || widget.oncloudWatched) continue;
+    const previous = widget.callback;
+    widget.callback = function (...args) {
+      const answer = previous?.apply(this, args);
+      refreshSoon();
+      return answer;
+    };
+    widget.oncloudWatched = true;
+  }
+}
+
+let plan = null;
+let planError = "";
+let pending = null;
+
+function refreshSoon() {
+  clearTimeout(pending);
+  pending = setTimeout(refreshVersion, 300);
+}
+
+async function refreshVersion() {
+  const node = renderNode();
+  watchRender(node);
+  if (!node) {
+    plan = null;
+    planError = t("noRender");
+  } else {
+    try {
+      plan = await oncloud("run/plan", { render: renderInputs(node) });
+      planError = "";
+    } catch (error) {
+      plan = null;
+      planError = error.message;
+    }
+  }
+  if (panel) renderPanel(panel);
+}
+
+function newestFirst(packs) {
+  return [...packs].sort((a, b) => String(b.completed || b.name).localeCompare(String(a.completed || a.name)));
+}
+
+function changes(pack, previous) {
+  if (!previous) return t("firstPack");
+  const now = pack.ai || {}, before = previous.ai || {};
+  const lines = [];
+  if (now.seed !== before.seed) lines.push(t("seed") + " " + (before.seed ?? "—") + " → " + (now.seed ?? "—"));
+  for (const key of new Set([...Object.keys(now.params || {}), ...Object.keys(before.params || {})])) {
+    const a = (before.params || {})[key], b = (now.params || {})[key];
+    if (JSON.stringify(a) !== JSON.stringify(b)) lines.push(key + " " + (a ?? "—") + " → " + (b ?? "—"));
+  }
+  if (JSON.stringify(now.models || []) !== JSON.stringify(before.models || [])) lines.push(t("modelsChanged"));
+  if (JSON.stringify(now.inputs || []) !== JSON.stringify(before.inputs || [])) lines.push(t("inputsChanged"));
+  if (now.graph_sha256 !== before.graph_sha256) lines.push(t("graphChanged"));
+  return lines.length ? lines.join(" · ") : t("sameAs", { pack: previous.name });
+}
+
+function step(label, value, good) {
+  const line = el("div", "display:flex;justify-content:space-between;font-size:12px;line-height:20px");
+  line.append(el("span", "opacity:.65", label), el("span", "font-weight:600;color:" + (good ? "#7FD6A4" : "#CDDDEC"), value));
+  return line;
+}
+
+function versionCard() {
+  const card = el("div", CARD);
+  card.append(el("div", "font:700 12px Montserrat, sans-serif;letter-spacing:.04em;text-transform:uppercase;opacity:.8",
+    t("version")));
+  if (!plan) {
+    card.append(el("div", "font-size:12px;opacity:.8", planError || t("noVersion")));
+    return card;
+  }
+  const name = el("div", "font:600 12px 'Roboto Mono', monospace;word-break:break-all", plan.version);
+  card.append(name);
+  if (plan.workfile) card.append(el("div", "font-size:11px;opacity:.65", t("follows") + " " + plan.workfile));
+  const packs = plan.packs || [];
+  card.append(step(t("publish"), plan.exists ? t("done") : t("ready"), plan.exists),
+    step(t("review"), plan.submitted ? t("submitted") : t("notSubmitted"), Boolean(plan.submitted)),
+    step(t("finalize"), plan.final ? t("done") : t("notDone"), Boolean(plan.final)));
+  const next = el("div", "border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:4px;background:" +
+    (plan.mode === "overwrite" ? "rgba(242,178,76,.12);border:1px solid " + AMBER : "rgba(54,183,240,.08);border:1px solid #2C5478"));
+  next.append(el("div", "font-size:11px;opacity:.65", t("nextRun")));
+  next.append(el("div", "font:600 12px 'Roboto Mono', monospace" + (plan.mode === "overwrite" ? ";color:" + AMBER : ""),
+    plan.pack + " · " + (plan.mode === "overwrite" ? t("overwrite") : t("newPack"))));
+  if (plan.mode === "overwrite") next.append(el("div", "font-size:11px;color:" + AMBER, t("overwriteWarning")));
+  const toggle = el("label", "display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer");
+  const box = el("input");
+  box.type = "checkbox";
+  box.checked = plan.each_run !== "overwrite";
+  box.onchange = () => {
+    const node = renderNode();
+    const widget = node?.widgets?.find((w) => w.name === "each_run");
+    if (widget) {
+      widget.value = box.checked ? "new pack" : "overwrite";
+      app.graph.setDirtyCanvas(true, true);
+    }
+    refreshVersion();
+  };
+  toggle.append(box, el("span", "", t("eachRun")));
+  next.append(toggle);
+  card.append(next);
+  card.append(el("div", "font-size:11px;opacity:.65;margin-top:4px", t("packs")));
+  const ordered = newestFirst(packs.filter((p) => p.ai));
+  if (!ordered.length) card.append(el("div", "font-size:12px;opacity:.8", t("noPacks")));
+  const oldestFirst = [...ordered].reverse();
+  for (const pack of ordered) {
+    const previous = oldestFirst[oldestFirst.indexOf(pack) - 1];
+    const line = el("button", "all:unset;cursor:pointer;display:flex;flex-direction:column;gap:2px;padding:6px 8px;" +
+      "border-radius:6px;border:1px solid transparent");
+    line.onmouseenter = () => { line.style.borderColor = "#2C5478"; };
+    line.onmouseleave = () => { line.style.borderColor = "transparent"; };
+    line.append(el("span", "font:600 12px 'Roboto Mono', monospace", pack.name + (pack.status ? " · " + pack.status : "")),
+      el("span", "font-size:11px;opacity:.7", changes(pack, previous)));
+    line.onclick = () => packWindow(pack, ordered);
+    card.append(line);
+  }
+  return card;
+}
+
+function group(title, rows) {
+  const box = el("div", CARD);
+  box.append(el("div", "font:700 12px Montserrat, sans-serif", title));
+  for (const [label, value] of rows) box.append(row(label, value));
+  return box;
+}
+
+function packWindow(pack, packs) {
+  const shade = el("div", "position:fixed;inset:0;background:rgba(4,12,22,.6);z-index:10000;display:flex;" +
+    "align-items:center;justify-content:center");
+  const box = el("div", "width:min(760px,92vw);max-height:86vh;overflow:auto;background:#0E2438;color:#EAF2FB;" +
+    "border:1px solid #2C5478;border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px");
+  shade.append(box);
+  shade.onclick = (event) => { if (event.target === shade) shade.remove(); };
+  box.append(el("div", "font:700 14px Montserrat, sans-serif", pack.name + " · " + plan.version));
+  const ai = pack.ai || {};
+  const range = pack.frame_range ? pack.frame_range.start + "–" + pack.frame_range.end : "";
+  box.append(group(t("pack"), [[t("pack"), pack.name], [t("kind"), "ComfyUIRenderPack"], [t("status"), pack.status],
+    [t("frames"), range], [t("rendered"), pack.completed]]));
+  box.append(group(t("provenance"), [[t("run"), ai.job_id], [t("models"), (ai.models || []).map((m) => m.name + " " +
+    String(m.sha256 || "").slice(0, 12)).join(", ")], [t("seed"), ai.seed], [t("params"), JSON.stringify(ai.params || {})],
+    [t("graph"), String(ai.graph_sha256 || "").slice(0, 16)], [t("inputs"), (ai.inputs || []).join(", ")],
+    [t("aiClass"), ai.class], [t("workfile"), ai.workfile]]));
+  const others = packs.filter((p) => p !== pack);
+  const compareLine = el("div", "display:flex;gap:8px;align-items:center;font-size:12px");
+  const select = el("select", "background:#08192B;color:#EAF2FB;border:1px solid #2C5478;border-radius:6px;padding:4px");
+  for (const other of others) {
+    const option = el("option", "", other.name);
+    option.value = other.name;
+    select.append(option);
+  }
+  const index = packs.indexOf(pack);
+  if (packs[index + 1]) select.value = packs[index + 1].name;
+  const diff = el("div", "font-size:12px;opacity:.85");
+  const showDiff = () => {
+    const other = others.find((p) => p.name === select.value);
+    diff.textContent = other ? t("changes") + ": " + changes(pack, other) : "";
+  };
+  select.onchange = showDiff;
+  compareLine.append(el("span", "opacity:.65", t("compare")), select);
+  if (others.length) box.append(compareLine, diff);
+  showDiff();
+  const actions = el("div", "display:flex;gap:8px;justify-content:flex-end");
+  if (ai.workfile) {
+    actions.append(button(t("openGraph"), () => oncloud("workfile/open", { name: ai.workfile })
+      .then(() => shade.remove()).catch((error) => toast("error", t("failed") + error.message))));
+  }
+  actions.append(button(t("close"), () => shade.remove(), true));
+  box.append(actions);
+  document.body.append(shade);
+}
+
+async function confirmOverwrite(pack) {
+  const dialog = app.extensionManager?.dialog;
+  if (dialog?.confirm) {
+    return Boolean(await dialog.confirm({ title: t("overwriteTitle"), message: t("overwriteQuestion", { pack }),
+      type: "overwrite" }));
+  }
+  return window.confirm(t("overwriteQuestion", { pack }));
+}
+
+async function beforeRun() {
+  const node = renderNode();
+  if (!node) return;
+  const next = await oncloud("run/plan", { render: renderInputs(node) });
+  if (!next.exists) return;
+  if (!(await confirmOverwrite(next.pack))) throw new Error(t("runCancelled"));
+  await oncloud("run/confirm", { targets: [next.target] });
+}
+
+function guardRuns() {
+  const queue = api.queuePrompt.bind(api);
+  api.queuePrompt = async (...args) => {
+    await beforeRun();
+    return queue(...args);
+  };
 }
 
 let panel = null;
@@ -129,15 +392,16 @@ async function refresh() {
   } catch (error) {
     current = {};
   }
-  if (panel) renderPanel(panel);
+  await refreshVersion();
 }
 
 function loadVersionNodes() {
   return app.graph._nodes.filter((node) => node.type === "OnCloudLoadVersion").map((node) => ({
     id: node.id,
-    version: node.widgets?.find((w) => w.name === "version")?.value,
-    pack: node.widgets?.find((w) => w.name === "pack")?.value,
-    directory: node.widgets?.find((w) => w.name === "directory")?.value,
+    version: widgetValue(node, "version"),
+    pack: widgetValue(node, "pack"),
+    directory: widgetValue(node, "directory"),
+    source: widgetValue(node, "source"),
   }));
 }
 
@@ -154,9 +418,9 @@ const HANDLERS = {
     return { loaded: true };
   },
   "nodes.load_versions": async () => ({ nodes: loadVersionNodes() }),
-  "node.add_load_version": async ({ version, pack, directory, start, count }) => {
+  "node.add_load_version": async ({ version, pack, directory, source, start, count }) => {
     const node = LiteGraph.createNode("OnCloudLoadVersion");
-    for (const [name, value] of Object.entries({ version, pack, directory, start, count })) {
+    for (const [name, value] of Object.entries({ version, pack, directory, source, start, count })) {
       if (value !== undefined) setWidget(node, name, value);
     }
     const [x, y] = app.canvas?.graph_mouse || [100, 100];
@@ -165,10 +429,10 @@ const HANDLERS = {
     app.graph.setDirtyCanvas(true, true);
     return { id: node.id };
   },
-  "node.set_version": async ({ id, version, pack, directory }) => {
+  "node.set_version": async ({ id, version, pack, directory, source }) => {
     const node = app.graph.getNodeById(id);
     if (!node) throw new Error("no node " + id);
-    for (const [name, value] of Object.entries({ version, pack, directory })) {
+    for (const [name, value] of Object.entries({ version, pack, directory, source })) {
       if (value !== undefined) setWidget(node, name, value);
     }
     app.graph.setDirtyCanvas(true, true);
@@ -176,6 +440,17 @@ const HANDLERS = {
   },
   "context.changed": async () => {
     await refresh();
+    return {};
+  },
+  "run.finished": async ({ version, pack, frames }) => {
+    toast("success", t("runDone", { version, pack, frames }));
+    await refreshVersion();
+    return {};
+  },
+  "run.ended": async ({ outcome, message }) => {
+    toast(outcome === "cancelled" ? "info" : "error", outcome === "cancelled" ? t("runCancelledEngine")
+      : t("runFailed") + (message ? " " + message : ""));
+    await refreshVersion();
     return {};
   },
   "toast": async ({ severity, message }) => {
@@ -221,9 +496,20 @@ app.registerExtension({
       render: (element) => {
         panel = element;
         renderPanel(element);
+        refreshSoon();
       },
     });
+    guardRuns();
     await refresh();
     serve();
+  },
+  async afterConfigureGraph() {
+    await refreshVersion();
+  },
+  nodeCreated(node) {
+    if (node.type === "OnCloudRender" || node.comfyClass === "OnCloudRender") {
+      setTimeout(() => watchRender(node), 0);
+      refreshSoon();
+    }
   },
 });
