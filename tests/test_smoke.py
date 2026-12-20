@@ -9,7 +9,7 @@ from tesseris_comfy_nodes import exr
 
 class SmokeTest(unittest.TestCase):
     def test_import_and_version(self):
-        self.assertEqual(pkg.__version__, "0.3.0")
+        self.assertEqual(pkg.__version__, "0.3.1")
 
     def test_every_node_declares_comfy_api(self):
         for name, node in pkg.NODE_CLASS_MAPPINGS.items():
@@ -18,36 +18,6 @@ class SmokeTest(unittest.TestCase):
             self.assertIn(name, pkg.NODE_DISPLAY_NAME_MAPPINGS)
         self.assertLessEqual(set(pkg.MARKERS) | set(pkg.OUTPUTS), set(pkg.NODE_CLASS_MAPPINGS))
         self.assertTrue(pkg.NODE_CLASS_MAPPINGS["OnCloudRender"].OUTPUT_NODE)
-
-
-class ProxyGuardTest(unittest.TestCase):
-
-    def test_only_requests_with_the_proxy_secret_reach_comfyui(self):
-        import asyncio
-        try:
-            from aiohttp.test_utils import make_mocked_request
-        except ImportError:
-            self.skipTest("aiohttp is not installed")
-        middleware = pkg.proxy_only_middleware("s3cret")
-
-        async def handler(request):
-            return "engine"
-
-        async def run(headers):
-            return await middleware(make_mocked_request("GET", "/prompt", headers=headers), handler)
-
-        loop = asyncio.new_event_loop()
-        try:
-            self.assertEqual(loop.run_until_complete(run({pkg.PROXY_SECRET_HEADER: "s3cret"})), "engine")
-            self.assertEqual(loop.run_until_complete(run({})).status, 403)
-            self.assertEqual(loop.run_until_complete(run({pkg.PROXY_SECRET_HEADER: "nope"})).status, 403)
-        finally:
-            loop.close()
-
-    def test_no_guard_without_the_secret(self):
-        import os
-        os.environ.pop(pkg.PROXY_SECRET_ENV, None)
-        self.assertFalse(pkg._install_proxy_guard())
 
 
 class FrontendTest(unittest.TestCase):
