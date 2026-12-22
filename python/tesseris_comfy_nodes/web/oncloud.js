@@ -27,6 +27,7 @@ const TEXT = {
     changes: "What changed", compare: "Compare with", openGraph: "Open graph", close: "Close",
     colour: "Colour", colourAlpha: "Colour + alpha", depth: "Depth", alphaOnly: "Alpha only", half: "Half", float: "Float",
     more: "More", newDestination: "new", overwrites: "overwrites", noDestination: "Save File first to see where the Run lands",
+    useSaveFile: "Use OnCloud Save File for a new version",
   },
   es: {
     menu: "OnCloud", changeContext: "Cambiar contexto…", sceneBuilder: "Scene Builder", openFile: "Abrir archivo",
@@ -53,6 +54,7 @@ const TEXT = {
     changes: "Qué ha cambiado", compare: "Comparar con", openGraph: "Abrir grafo", close: "Cerrar",
     colour: "Color", colourAlpha: "Color + alfa", depth: "Profundidad", alphaOnly: "Solo alfa", half: "Half", float: "Float",
     more: "Más", newDestination: "nuevo", overwrites: "sobrescribe", noDestination: "Primero Guardar archivo para ver dónde cae el Run",
+    useSaveFile: "Usa Guardar archivo de OnCloud para una versión nueva",
   },
 };
 const t = (key, values) => Object.entries(values || {}).reduce((text, [name, value]) => text.replace("{" + name + "}", value),
@@ -118,6 +120,91 @@ const MENU = [
   { path: ["OnCloud"], commands: ["oncloud.sendToFarm", "oncloud.savePreset"] },
   { path: ["OnCloud"], commands: ["oncloud.support"] },
 ];
+
+const workflows = () => app.extensionManager?.workflow;
+const workflowPath = (name) => "workflows/" + name + ".json";
+const SAVE_FILE_FIRST = ["save_file_first", "name_mismatch"];
+
+function markSaved(wf, state) {
+  const text = JSON.stringify(state);
+  wf.size = text.length;
+  wf.lastModified = Date.now();
+  wf.content = wf.originalContent = text;
+  wf.oncloud = true;
+  wf.save = async function () {
+    if (!(await saveInPlace(this))) throw new Error(t("useSaveFile"));
+    return this;
+  };
+  const tracker = wf.changeTracker;
+  if (tracker) {
+    tracker.initialState = JSON.parse(text);
+    tracker.updateModified();
+  }
+}
+
+function currentState(wf) {
+  wf.changeTracker?.prepareForSave?.();
+  return wf.activeState ? JSON.parse(JSON.stringify(wf.activeState)) : null;
+}
+
+async function saveInPlace(wf) {
+  const state = currentState(wf);
+  if (!state) return false;
+  let response;
+  try {
+    response = await fetch("/oncloud/workfile/save", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: wf.filename, workflow: state }) });
+  } catch (error) {
+    toast("error", t("failed") + error.message);
+    return false;
+  }
+  if (response.ok) {
+    markSaved(wf, state);
+    return true;
+  }
+  const data = await response.json().catch(() => null);
+  if (SAVE_FILE_FIRST.includes(data?.detail?.code || data?.code)) {
+    await tool("save_file")();
+    return false;
+  }
+  toast("error", t("failed") + ((data && (data.detail?.message || data.message || data.detail || data.error?.message))
+    || response.status));
+  return false;
+}
+
+async function forget(store, wf) {
+  wf.size = -1;
+  if (!store.isActive(wf)) await store.closeWorkflow(wf);
+}
+
+async function saveActive() {
+  const wf = workflows()?.activeWorkflow;
+  if (wf?.oncloud) return saveInPlace(wf);
+  return tool("save_file")();
+}
+
+const SAVE_COMMANDS = [
+  { id: "Comfy.SaveWorkflow", icon: "pi pi-save", label: "Save Workflow", menubarLabel: "Save", category: "essentials",
+    function: saveActive },
+  { id: "Comfy.SaveWorkflowAs", icon: "pi pi-save", label: "Save Workflow As", menubarLabel: "Save As",
+    category: "essentials", function: tool("save_file") },
+  { id: "Comfy.RenameWorkflow", icon: "pi pi-pencil", label: "Rename Workflow", menubarLabel: "Rename",
+    function: () => toast("info", t("useSaveFile")) },
+];
+
+function watchClosing() {
+  const store = workflows();
+  if (!store?.$onAction) return;
+  store.$onAction(({ name, args }) => {
+    if (name === "closeWorkflow" && args[0]?.oncloud) args[0].size = -1;
+  });
+}
+
+function widenTabNames() {
+  const style = document.createElement("style");
+  style.textContent = ".workflow-tab .workflow-label{max-width:320px}";
+  document.head.append(style);
+}
 
 let current = {};
 
@@ -543,17 +630,29 @@ const HANDLERS = {
   "graph.get": async () => ({ workflow: app.graph.serialize() }),
   "graph.prompt": async () => ({ prompt: (await app.graphToPrompt()).output }),
   "graph.load": async ({ workflow, name }) => {
+    const store = workflows();
+    const existing = name && store?.getWorkflowByPath(workflowPath(name));
+    if (existing) await forget(store, existing);
     await app.loadGraphData(workflow, true, true, name || null);
+    const wf = store?.activeWorkflow;
+    if (name && wf) {
+      const state = currentState(wf);
+      if (state) markSaved(wf, state);
+    }
     return { loaded: true };
   },
-  "workflow.saved": async ({ name }) => {
-    const store = app.extensionManager?.workflow;
+  "workflow.saved": async ({ name, workflow }) => {
+    const store = workflows();
     const wf = store?.activeWorkflow;
     if (!wf) return { saved: false };
-    if (name && wf.isTemporary && wf.filename !== name) await store.renameWorkflow(wf, "workflows/" + name + ".json");
-    wf.changeTracker?.captureCanvasState?.();
-    wf.changeTracker?.reset();
-    wf.isModified = false;
+    const state = workflow || currentState(wf);
+    wf.size = -1;
+    if (name && wf.filename !== name) {
+      const other = store.getWorkflowByPath(workflowPath(name));
+      if (other && other.path !== wf.path) await forget(store, other);
+      await store.renameWorkflow(wf, workflowPath(name));
+    }
+    if (state) markSaved(wf, state);
     return { saved: true, name: wf.filename };
   },
   "nodes.load_versions": async () => ({ nodes: loadVersionNodes() }),
@@ -631,7 +730,7 @@ async function serve() {
 
 app.registerExtension({
   name: "OnCloud.Workstation",
-  commands: COMMANDS.map(([id, key, run]) => ({ id, label: t(key), function: run })),
+  commands: [...COMMANDS.map(([id, key, run]) => ({ id, label: t(key), function: run })), ...SAVE_COMMANDS],
   menuCommands: MENU,
   async beforeRegisterNodeDef(nodeType, nodeData) {
     const optional = nodeData?.name === "OnCloudRender" ? nodeData.input?.optional : null;
@@ -653,6 +752,8 @@ app.registerExtension({
       },
     });
     guardRuns();
+    watchClosing();
+    widenTabNames();
     await refresh();
     serve();
   },

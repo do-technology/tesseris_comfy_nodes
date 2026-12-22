@@ -9,6 +9,39 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 ## [Unreleased]
 
 
+## [0.4.1] - 2026-12-22
+
+### Changed
+
+- The open OnCloud workfile behaves like in Nuke: the tab and the window title show its name, and the tab dot and the
+  title `*` appear only when there are changes since the last save.
+- Ctrl+S, File › Save and the tab's Save save the open workfile in place. When OnCloud cannot save it in place (no
+  workfile yet, or a different name), OnCloud Save File opens instead. Save As opens OnCloud Save File for a new
+  version, and Rename points to it.
+- The tab shows longer workfile names before cutting them (320 px instead of 150 px).
+- Closing and opening the same workfile again no longer opens a second tab with « (2)».
+
+#### Tech
+
+- `markSaved(wf, state)` makes the workflow persisted for the frontend (`size` = length of the JSON, `content` and
+  `originalContent` = the JSON), sets the change tracker's `initialState` to a copy of `state` and calls
+  `updateModified()`, so `isModified` reflects edits since `state`. It flags the workflow `oncloud` and gives it a
+  per-instance `save()` that calls `saveInPlace`, so the dirty-close dialog's Save also goes to OnCloud.
+- `saveInPlace(wf)` runs `prepareForSave()`, POSTs `{name, workflow}` to `/oncloud/workfile/save` (name = the workflow
+  filename without `.json`) and calls `markSaved` on 200. A 409 whose `detail.code` or `code` is `save_file_first` or
+  `name_mismatch` opens `tool/save_file`; any other error shows a toast. Nothing is ever written to ComfyUI userdata.
+- `graph.load {workflow, name}` first marks an existing `workflows/<name>.json` temporary and closes it when it is not
+  the active tab, then loads, captures the canvas and marks the captured state saved.
+- `workflow.saved {name, workflow?}` marks the active workflow temporary, renames it to `workflows/<name>.json` when
+  the name changed (a local path change, closing any other tab with that path) and marks `workflow` saved; without
+  `workflow` (after `app.document.open`) it marks the current canvas state saved.
+- The extension re-registers `Comfy.SaveWorkflow`, `Comfy.SaveWorkflowAs` and `Comfy.RenameWorkflow` (same icon,
+  label and menubar label as the core). No keybinding is added: the core Ctrl+S binding runs the replaced command.
+- A `$onAction` hook on the workflow store sets `size = -1` on an OnCloud workflow before `closeWorkflow`, so the
+  store drops it instead of keeping a persisted entry that a later open would GET from userdata.
+- A style rule `.workflow-tab .workflow-label{max-width:320px}` widens the tab label.
+
+
 ## [0.4.0] - 2026-12-22
 
 ### Changed

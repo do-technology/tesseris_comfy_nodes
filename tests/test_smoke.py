@@ -9,7 +9,7 @@ from tesseris_comfy_nodes import exr
 
 class SmokeTest(unittest.TestCase):
     def test_import_and_version(self):
-        self.assertEqual(pkg.__version__, "0.4.0")
+        self.assertEqual(pkg.__version__, "0.4.1")
 
     def test_every_node_declares_comfy_api(self):
         for name, node in pkg.NODE_CLASS_MAPPINGS.items():
@@ -50,6 +50,33 @@ class FrontendTest(unittest.TestCase):
         for key in keys:
             self.assertIn(key + ":", english, key)
             self.assertIn(key + ":", spanish, key)
+
+    def test_open_workfile_behaves_like_nuke(self):
+        source = self.source()
+        self.assertIn("function markSaved(", source)
+        self.assertIn("function saveInPlace(", source)
+        self.assertIn('"/oncloud/workfile/save"', source)
+        self.assertIn("getWorkflowByPath(", source)
+        self.assertIn("updateModified()", source)
+        self.assertIn('tool("save_file")', source.split("function saveInPlace(", 1)[1].split("\n}\n", 1)[0])
+        self.assertNotIn("storeUserData", source)
+        self.assertIn('["save_file_first", "name_mismatch"]', source)
+        self.assertIn("data?.detail?.code || data?.code", source)
+
+    def test_save_commands_replace_the_core_ones(self):
+        source = self.source()
+        commands = source.split("app.registerExtension({", 1)[1].split("menuCommands:", 1)[0]
+        self.assertIn("SAVE_COMMANDS", commands)
+        block = source.split("const SAVE_COMMANDS = [", 1)[1].split("];", 1)[0]
+        for command in ("Comfy.SaveWorkflow", "Comfy.SaveWorkflowAs", "Comfy.RenameWorkflow"):
+            self.assertIn('id: "%s"' % command, block, command)
+        self.assertNotIn("keybindings", source)
+
+    def test_closed_oncloud_tab_is_forgotten_and_name_is_not_cut(self):
+        source = self.source()
+        self.assertIn("$onAction(", source)
+        self.assertIn('"closeWorkflow"', source)
+        self.assertIn(".workflow-tab .workflow-label{max-width:320px}", source)
 
 
 class SequenceTest(unittest.TestCase):

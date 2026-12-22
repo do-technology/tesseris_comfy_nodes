@@ -212,9 +212,10 @@ class WorkfileNameTest(unittest.TestCase):
     def test_workflow_saved_renames_and_marks_saved(self):
         saved = self.handlers().split('"workflow.saved":', 1)[1].split("\n  },", 1)[0]
         self.assertIn("renameWorkflow", saved)
-        self.assertIn('"workflows/" + name + ".json"', saved)
-        self.assertIn("isTemporary", saved)
-        self.assertIn("changeTracker", saved)
+        self.assertIn("workflowPath(name)", saved)
+        self.assertIn("wf.size = -1", saved)
+        self.assertIn("markSaved(wf, state)", saved)
+        self.assertIn("workflow || currentState(wf)", saved)
 
 
 if __name__ == "__main__":
