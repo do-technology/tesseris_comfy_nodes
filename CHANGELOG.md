@@ -15,31 +15,46 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 
 - The open OnCloud workfile behaves like in Nuke: the tab and the window title show its name, and the tab dot and the
   title `*` appear only when there are changes since the last save.
-- Ctrl+S, File › Save and the tab's Save save the open workfile in place. When OnCloud cannot save it in place (no
-  workfile yet, or a different name), OnCloud Save File opens instead. Save As opens OnCloud Save File for a new
-  version, and Rename points to it.
+- Ctrl+S, File › Save and the tab's Save save the open workfile in place. When OnCloud asks for Save File first, OnCloud
+  Save File opens instead; any other refusal shows OnCloud's message. Save As opens OnCloud Save File for a new version,
+  and Rename points to it. Subgraph blueprint tabs keep ComfyUI's own Save and Save As.
+- Saving a workfile that is not the active tab (the Save in the question before closing it) never opens Save File: it
+  shows OnCloud's message and the tab stays open with its changes.
 - The tab shows longer workfile names before cutting them (320 px instead of 150 px).
-- Closing and opening the same workfile again no longer opens a second tab with « (2)».
+- Closing and opening the same workfile again no longer opens a second tab with « (2)». A tab with unsaved changes is
+  kept, and the workfile then opens in a second tab.
 
 #### Tech
 
-- `markSaved(wf, state)` makes the workflow persisted for the frontend (`size` = length of the JSON, `content` and
-  `originalContent` = the JSON), sets the change tracker's `initialState` to a copy of `state` and calls
-  `updateModified()`, so `isModified` reflects edits since `state`. It flags the workflow `oncloud` and gives it a
-  per-instance `save()` that calls `saveInPlace`, so the dirty-close dialog's Save also goes to OnCloud.
+- `markSaved(wf, state)` makes the workflow persisted for the frontend (`size` = length of the JSON, kept in
+  `oncloudSize`; `content` and `originalContent` = the JSON), sets the change tracker's `initialState` to a copy of
+  `state` and calls `updateModified()`, so `isModified` reflects edits since `state`. It flags the workflow `oncloud`
+  and gives it instance overrides: `save()` calls `saveInPlace` and rejects with the real error (so the dirty-close
+  dialog's Save aborts the close instead of losing edits), `rename()` shows «Use OnCloud Save File for a new version»
+  and changes nothing, `delete()` does nothing (ComfyUI's delete then only closes the tab).
 - `saveInPlace(wf)` runs `prepareForSave()`, POSTs `{name, workflow}` to `/oncloud/workfile/save` (name = the workflow
-  filename without `.json`) and calls `markSaved` on 200. A 409 whose `detail.code` or `code` is `save_file_first` or
-  `name_mismatch` opens `tool/save_file`; any other error shows a toast. Nothing is ever written to ComfyUI userdata.
-- `graph.load {workflow, name}` first marks an existing `workflows/<name>.json` temporary and closes it when it is not
-  the active tab, then loads, captures the canvas and marks the captured state saved.
-- `workflow.saved {name, workflow?}` marks the active workflow temporary, renames it to `workflows/<name>.json` when
-  the name changed (a local path change, closing any other tab with that path) and marks `workflow` saved; without
-  `workflow` (after `app.document.open`) it marks the current canvas state saved.
-- The extension re-registers `Comfy.SaveWorkflow`, `Comfy.SaveWorkflowAs` and `Comfy.RenameWorkflow` (same icon,
-  label and menubar label as the core). No keybinding is added: the core Ctrl+S binding runs the replaced command.
-- A `$onAction` hook on the workflow store sets `size = -1` on an OnCloud workflow before `closeWorkflow`, so the
-  store drops it instead of keeping a persisted entry that a later open would GET from userdata.
+  filename without `.json`) and calls `markSaved` on 200. A 409 whose `detail.code` or `code` is `save_file_first`
+  opens `tool/save_file`, but only for the active tab; `name_mismatch`, `workfile_failed` and any other error show the
+  host's message. A refused save is remembered, and with ComfyUI autosave on (the host pins it off) `save()` rejects at
+  once instead of POSTing again.
+- `graph.load {workflow, name}` forgets an existing unmodified `workflows/<name>.json` tab (temporary, closed when not
+  active), loads, and only when `loadGraphData` did not return `false` and the active workflow is named `name` captures
+  the canvas and marks it saved. Otherwise it answers `{loaded: false, name}` so the host does not adopt the file.
+- `workflow.saved {name, workflow?}` marks only the tab that holds the workfile: the OnCloud tab already named `name`;
+  otherwise the active workflow tab when its graph id equals `workflow.id`, or, without `workflow`, a temporary
+  non-OnCloud active tab. That tab is renamed locally to `workflows/<name>.json` when needed and `workflow` (or the
+  current state) is marked saved. When no tab matches it answers `{saved: false}`.
+- The core `Comfy.SaveWorkflow`, `Comfy.SaveWorkflowAs` and `Comfy.RenameWorkflow` commands are wrapped in place
+  (their labels, icons and keybindings stay); tabs outside `workflows/` run the core function. No keybinding is added.
+- A `$onAction` hook on the workflow store sets `size = -1` on an OnCloud workflow before `closeWorkflow` (the store
+  drops it), and on every OnCloud workflow during `syncWorkflows` and `loadWorkflows`, restoring the saved size after
+  the action or its error, so the Workflows sidebar refresh skips them like temporary tabs and never replaces one with
+  a userdata copy of the same name.
+- The host command loop starts after ComfyUI has restored its tabs (`workflowStore.tabsRestored`, at most 10 s), so a
+  `graph.load` the host sends on the first poll after a page reload is not covered by ComfyUI's own draft restore.
 - A style rule `.workflow-tab .workflow-label{max-width:320px}` widens the tab label.
+- ComfyUI's own paths that write workflows to userdata are not changed for other tabs (for example the app builder's
+  Save As).
 
 
 ## [0.4.0] - 2026-12-22

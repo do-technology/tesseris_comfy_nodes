@@ -51,32 +51,71 @@ class FrontendTest(unittest.TestCase):
             self.assertIn(key + ":", english, key)
             self.assertIn(key + ":", spanish, key)
 
+    def body(self, signature):
+        return self.source().split(signature, 1)[1].split("\n}\n", 1)[0]
+
     def test_open_workfile_behaves_like_nuke(self):
         source = self.source()
         self.assertIn("function markSaved(", source)
-        self.assertIn("function saveInPlace(", source)
-        self.assertIn('"/oncloud/workfile/save"', source)
-        self.assertIn("getWorkflowByPath(", source)
-        self.assertIn("updateModified()", source)
-        self.assertIn('tool("save_file")', source.split("function saveInPlace(", 1)[1].split("\n}\n", 1)[0])
+        self.assertIn("updateModified()", self.body("function markSaved("))
+        self.assertIn('"/oncloud/workfile/save"', self.body("async function saveInPlace("))
         self.assertNotIn("storeUserData", source)
-        self.assertIn('["save_file_first", "name_mismatch"]', source)
-        self.assertIn("data?.detail?.code || data?.code", source)
 
-    def test_save_commands_replace_the_core_ones(self):
+    def test_refusals_follow_the_host_code_and_never_open_save_file_for_a_background_tab(self):
+        save = self.body("async function saveInPlace(")
+        self.assertIn("data?.detail?.code || data?.code", save)
+        self.assertIn('code === "save_file_first" && workflows()?.isActive(wf)', save)
+        self.assertIn('toast("error", message)', save)
+        self.assertIn('["save_file_first", "name_mismatch"]', self.source())
+        hooks = self.body("function markSaved(")
+        self.assertIn("throw new Error(result.message)", hooks)
+        self.assertNotIn('throw new Error(t("useSaveFile"))', hooks)
+
+    def test_failed_or_foreign_load_is_not_adopted(self):
+        load = self.body("async function loadWorkfile(")
+        self.assertIn("if (loaded === false) return { loaded: false };", load)
+        self.assertIn("wf.filename !== name", load)
+        self.assertLess(load.index("wf.filename !== name"), load.index("markSaved(wf, state)"))
+
+    def test_saved_marks_only_the_tab_that_holds_the_workfile(self):
+        target = self.body("function savedTarget(")
+        self.assertIn("named?.oncloud", target)
+        self.assertIn("active.activeState.id === workflow.id", target)
+        self.assertNotIn("return store.activeWorkflow", target)
+
+    def test_forget_keeps_unsaved_edits(self):
+        self.assertIn("if (wf.isModified) return false;", self.body("async function forget("))
+
+    def test_save_commands_wrap_the_core_ones(self):
         source = self.source()
-        commands = source.split("app.registerExtension({", 1)[1].split("menuCommands:", 1)[0]
-        self.assertIn("SAVE_COMMANDS", commands)
-        block = source.split("const SAVE_COMMANDS = [", 1)[1].split("];", 1)[0]
+        wrap = self.body("function wrapSaveCommands(")
         for command in ("Comfy.SaveWorkflow", "Comfy.SaveWorkflowAs", "Comfy.RenameWorkflow"):
-            self.assertIn('id: "%s"' % command, block, command)
+            self.assertIn('wrapCommand("%s"' % command, wrap, command)
+        self.assertIn("core()", wrap)
+        self.assertIn('startsWith("workflows/")', source)
         self.assertNotIn("keybindings", source)
 
-    def test_closed_oncloud_tab_is_forgotten_and_name_is_not_cut(self):
+    def test_store_hooks_keep_oncloud_tabs_out_of_userdata(self):
         source = self.source()
-        self.assertIn("$onAction(", source)
-        self.assertIn('"closeWorkflow"', source)
+        hook = self.body("function watchStore(")
+        self.assertIn("$onAction(", hook)
+        self.assertIn('"closeWorkflow"', hook)
+        self.assertIn('"syncWorkflows"', hook)
+        self.assertIn('"loadWorkflows"', hook)
+        self.assertIn("after(restore)", hook)
+        self.assertIn("onError(restore)", hook)
+        hooks = self.body("function markSaved(")
+        self.assertIn("wf.rename = async function", hooks)
+        self.assertIn("wf.delete = async function", hooks)
         self.assertIn(".workflow-tab .workflow-label{max-width:320px}", source)
+
+    def test_autosave_does_not_retry_a_refused_save(self):
+        self.assertIn("this.oncloudRefusal && autosaving()", self.body("function markSaved("))
+
+    def test_host_commands_wait_for_tab_restore(self):
+        serve = self.body("async function serve(")
+        self.assertIn("await tabsRestored();", serve)
+        self.assertIn("store.tabsRestored", self.body("async function tabsRestored("))
 
 
 class SequenceTest(unittest.TestCase):
