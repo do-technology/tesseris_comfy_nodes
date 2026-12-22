@@ -24,6 +24,12 @@ gaps are kept, and files are written atomically (a hidden partial file renamed i
 `TESSERIS_COMFY_JOB_ROOT` is set (the runner sets it to the job's private folder), every node refuses to read or write
 outside it, so a request to the loopback server cannot reach plates or published versions.
 
+The workstation page (`web/oncloud.js`) adds the OnCloud menu and panel and treats the open OnCloud workfile like
+Nuke does: the tab and the window title show its name, the unsaved dot and `*` appear only after changes since the last
+save, Ctrl+S saves it in place through the OnCloud host (`POST /oncloud/workfile/save`), and Save As opens OnCloud Save
+File. Save, Save As, Rename and Delete on an OnCloud workfile tab never write to ComfyUI's own workflow storage;
+ComfyUI's other saves (subgraph blueprints, the app builder's Save As) are unchanged.
+
 Matte layers travel between nodes as `ONCLOUD_LAYERS`: a dict from layer name to a `MASK` `[frames, height, width]`.
 
 Requirements inside the engine: `numpy`, `torch`, `OpenImageIO` (Python bindings). The unit tests run with

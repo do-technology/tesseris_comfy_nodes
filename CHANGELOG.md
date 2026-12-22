@@ -9,6 +9,75 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 ## [Unreleased]
 
 
+## [0.4.1] - 2026-12-22
+
+### Changed
+
+- The open OnCloud workfile behaves like in Nuke: the tab and the window title show its name, and the tab dot and the
+  title `*` appear only when there are changes since the last save.
+- Ctrl+S, File › Save and the tab's Save save the open workfile in place. When OnCloud asks for Save File first, OnCloud
+  Save File opens instead; any other refusal shows OnCloud's message. Save As opens OnCloud Save File for a new version,
+  and Rename points to it. Subgraph blueprint tabs keep ComfyUI's own Save and Save As.
+- Saving a workfile that is not the active tab (the Save in the question before closing it) never opens Save File: it
+  shows OnCloud's message and the tab stays open with its changes.
+- Opening a workfile that has an OnCloud · Render node never shows it as changed, also when it was saved by an older
+  version, by someone else, or with «More» open: the node size the page adjusts on opening is not an edit.
+- The tab shows longer workfile names before cutting them (320 px instead of 150 px).
+- Closing and opening the same workfile again no longer opens a second tab with « (2)». When the workfile is already
+  open with unsaved changes, it is not opened again: that tab stays with its changes and OnCloud says so.
+- Unsaved changes survive reloading the page (F5): the workfile comes back with the changes and shows the dot and `*`
+  until it is saved.
+
+#### Tech
+
+- `markSaved(wf, state)` makes the workflow persisted for the frontend (`size` = length of the JSON, kept in
+  `oncloudSize`; `content` and `originalContent` = the JSON), sets the change tracker's `initialState` to a copy of
+  `state` and calls `updateModified()`, so `isModified` reflects edits since `state`. It flags the workflow `oncloud`
+  and gives it instance overrides: `save()` calls `saveInPlace` and rejects with the real error (so the dirty-close
+  dialog's Save aborts the close instead of losing edits), `rename()` shows «Use OnCloud Save File for a new version»
+  and changes nothing, `delete()` does nothing (ComfyUI's delete then only closes the tab).
+- Every baseline capture first decorates the root graph's OnCloud · Render nodes synchronously (`watchRender`, which is
+  idempotent), so the load-time refit is already in the captured state. `markSaved` also copies the canvas size of each
+  OnCloud · Render node into a baseline that comes from disk (`withCanvasSizes`), because that refit (the only
+  serialized change decoration makes) would otherwise differ from a file written by an older page. A size change of
+  that node is therefore never shown as unsaved.
+- `saveInPlace(wf)` runs `prepareForSave()`, POSTs `{name, workflow}` to `/oncloud/workfile/save` (name = the workflow
+  filename without `.json`) and calls `markSaved` on 200. A 409 whose `detail.code` or `code` is `save_file_first`
+  opens `tool/save_file`, but only for the active tab; `name_mismatch`, `workfile_failed` and any other error show the
+  host's message. A refused save is remembered, and with ComfyUI autosave on (the host pins it off) `save()` rejects at
+  once instead of POSTing again.
+- `graph.load {workflow, name}`:
+  - a tab named `name` with unsaved changes: answers `{loaded: false, name, reason: "unsaved"}` before loading anything;
+  - a non-OnCloud tab of that name that ComfyUI restored after a reload (temporary, or with a draft that differs from its
+    file): it is adopted without replacing its graph, `workflow` becomes the saved baseline, so the dot shows when the
+    restored graph differs from the file;
+  - otherwise it loads (the page's recovery copy of the workfile when there is one) and changes no other tab until
+    `loadGraphData` did not return `false` and the active tab is the workfile (or ComfyUI's « (n)» copy of it, which
+    then replaces the old unmodified tab and takes its name). Then it marks the canvas saved, or `workflow` when a
+    recovery copy was loaded. Any failure answers `{loaded: false, name, reason: "failed"}`.
+- `workflow.saved {name, workflow?}` marks only the tab that holds the workfile: the OnCloud tab already named `name`;
+  otherwise the active workflow tab when its graph id equals `workflow.id`, or, without `workflow`, a temporary
+  non-OnCloud active tab. That tab is renamed locally to `workflows/<name>.json` when needed and `workflow` (or the
+  current state) is marked saved. When no tab matches it answers `{saved: false}`.
+- The core `Comfy.SaveWorkflow`, `Comfy.SaveWorkflowAs` and `Comfy.RenameWorkflow` commands are wrapped in place
+  (their labels, icons and keybindings stay); tabs outside `workflows/` run the core function. No keybinding is added.
+- A `$onAction` hook on the workflow store sets `size = -1` on an OnCloud workflow before `closeWorkflow` (the store
+  drops it). During `syncWorkflows` and `loadWorkflows` every workflow flagged `oncloud` has `size = -1`; a depth counter
+  restores the saved sizes when the last running sync ends, also on error. The Workflows sidebar refresh therefore skips
+  them like temporary tabs and never replaces one with a userdata copy of the same name.
+- ComfyUI does not restore a draft of a persisted workflow that has no userdata file, so the page keeps its own
+  recovery copy: on `graphChanged` the active modified OnCloud workflow is written to `localStorage`
+  (`oncloud.recovery.<name>`). It is removed when the workfile is saved, renamed or closed.
+- The host command loop starts after ComfyUI has restored its tabs (`workflowStore.tabsRestored`, at most 10 s), so a
+  `graph.load` the host sends on the first poll after a page reload is not covered by ComfyUI's own restore. The tabs
+  present at that moment are the ones `graph.load` may adopt.
+- ComfyUI's store `renameWorkflow` still moves the draft and the bookmark to the requested path after the instance
+  `rename()` refuses, so a sidebar rename of an OnCloud tab can leave its ComfyUI draft under the other name.
+- A style rule `.workflow-tab .workflow-label{max-width:320px}` widens the tab label.
+- ComfyUI's own paths that write workflows to userdata are not changed for other tabs (for example the app builder's
+  Save As).
+
+
 ## [0.4.0] - 2026-12-22
 
 ### Changed

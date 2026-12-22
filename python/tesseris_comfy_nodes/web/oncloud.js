@@ -27,6 +27,7 @@ const TEXT = {
     changes: "What changed", compare: "Compare with", openGraph: "Open graph", close: "Close",
     colour: "Colour", colourAlpha: "Colour + alpha", depth: "Depth", alphaOnly: "Alpha only", half: "Half", float: "Float",
     more: "More", newDestination: "new", overwrites: "overwrites", noDestination: "Save File first to see where the Run lands",
+    useSaveFile: "Use OnCloud Save File for a new version",
   },
   es: {
     menu: "OnCloud", changeContext: "Cambiar contexto…", sceneBuilder: "Scene Builder", openFile: "Abrir archivo",
@@ -53,6 +54,7 @@ const TEXT = {
     changes: "Qué ha cambiado", compare: "Comparar con", openGraph: "Abrir grafo", close: "Cerrar",
     colour: "Color", colourAlpha: "Color + alfa", depth: "Profundidad", alphaOnly: "Solo alfa", half: "Half", float: "Float",
     more: "Más", newDestination: "nuevo", overwrites: "sobrescribe", noDestination: "Primero Guardar archivo para ver dónde cae el Run",
+    useSaveFile: "Usa Guardar archivo de OnCloud para una versión nueva",
   },
 };
 const t = (key, values) => Object.entries(values || {}).reduce((text, [name, value]) => text.replace("{" + name + "}", value),
@@ -118,6 +120,255 @@ const MENU = [
   { path: ["OnCloud"], commands: ["oncloud.sendToFarm", "oncloud.savePreset"] },
   { path: ["OnCloud"], commands: ["oncloud.support"] },
 ];
+
+const workflows = () => app.extensionManager?.workflow;
+const workflowPath = (name) => "workflows/" + name + ".json";
+const isWorkflowTab = (wf) => Boolean(wf?.path?.startsWith("workflows/"));
+const REFUSALS = ["save_file_first", "name_mismatch"];
+let renaming = false;
+let syncDepth = 0;
+const restored = new WeakSet();
+const RECOVERY = "oncloud.recovery.";
+
+function recovery(name) {
+  try {
+    const text = localStorage.getItem(RECOVERY + name);
+    return text ? JSON.parse(text) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function forgetRecovery(name) {
+  try {
+    localStorage.removeItem(RECOVERY + name);
+  } catch (error) {}
+}
+
+function remember() {
+  const wf = workflows()?.activeWorkflow;
+  if (!wf?.oncloud) return;
+  if (!wf.isModified || !wf.activeState) return forgetRecovery(wf.filename);
+  try {
+    localStorage.setItem(RECOVERY + wf.filename, JSON.stringify(wf.activeState));
+  } catch (error) {}
+}
+
+function autosaving() {
+  return app.extensionManager?.setting?.get?.("Comfy.Workflow.AutoSave") === "after delay";
+}
+
+function withCanvasSizes(state, canvas) {
+  const sizes = new Map((canvas?.nodes || []).filter((node) => node.type === "OnCloudRender")
+    .map((node) => [String(node.id), node.size]));
+  if (!sizes.size || !Array.isArray(state?.nodes)) return state;
+  return { ...state, nodes: state.nodes.map((node) => (node.type === "OnCloudRender" && sizes.has(String(node.id))
+    ? { ...node, size: sizes.get(String(node.id)) } : node)) };
+}
+
+function markSaved(wf, state) {
+  const text = JSON.stringify(withCanvasSizes(state, wf.activeState));
+  wf.oncloudSize = text.length;
+  wf.size = syncDepth ? -1 : text.length;
+  wf.lastModified = Date.now();
+  wf.content = wf.originalContent = text;
+  wf.oncloud = true;
+  wf.oncloudRefusal = null;
+  if (!wf.oncloudHooked) {
+    wf.oncloudHooked = true;
+    const rename = wf.rename;
+    wf.save = async function () {
+      if (this.oncloudRefusal && autosaving()) throw new Error(this.oncloudRefusal);
+      const result = await saveInPlace(this);
+      if (!result.ok) throw new Error(result.message);
+      return this;
+    };
+    wf.rename = async function (path) {
+      if (renaming) return rename.call(this, path);
+      toast("info", t("useSaveFile"));
+      return this;
+    };
+    wf.delete = async function () {};
+  }
+  forgetRecovery(wf.filename);
+  const tracker = wf.changeTracker;
+  if (tracker) {
+    tracker.initialState = JSON.parse(text);
+    tracker.updateModified();
+  }
+}
+
+function currentState(wf) {
+  if (workflows()?.isActive(wf)) for (const node of renderNodes()) watchRender(node);
+  wf.changeTracker?.prepareForSave?.();
+  return wf.activeState ? JSON.parse(JSON.stringify(wf.activeState)) : null;
+}
+
+async function saveInPlace(wf) {
+  const state = currentState(wf);
+  if (!state) return { ok: false, message: t("failed") + wf.filename };
+  let response;
+  try {
+    response = await fetch("/oncloud/workfile/save", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: wf.filename, workflow: state }) });
+  } catch (error) {
+    toast("error", t("failed") + error.message);
+    return { ok: false, message: t("failed") + error.message };
+  }
+  if (response.ok) {
+    markSaved(wf, state);
+    return { ok: true };
+  }
+  const data = await response.json().catch(() => null);
+  const code = data?.detail?.code || data?.code;
+  const message = data?.detail?.message || data?.message || (typeof data?.detail === "string" && data.detail)
+    || data?.error?.message || t("failed") + response.status;
+  if (REFUSALS.includes(code)) wf.oncloudRefusal = message;
+  if (code === "save_file_first" && workflows()?.isActive(wf)) await tool("save_file")();
+  else toast("error", message);
+  return { ok: false, message };
+}
+
+async function forget(store, wf) {
+  if (wf.isModified) return false;
+  wf.size = -1;
+  if (!store.isActive(wf)) await store.closeWorkflow(wf);
+  return true;
+}
+
+function wrapCommand(id, run) {
+  const command = app.extensionManager?.command?.commands?.find((c) => c.id === id);
+  if (!command || command.oncloudWrapped) return;
+  const core = command.function;
+  command.function = (metadata) => run(() => core(metadata));
+  command.oncloudWrapped = true;
+}
+
+function wrapSaveCommands() {
+  wrapCommand("Comfy.SaveWorkflow", async (core) => {
+    const wf = workflows()?.activeWorkflow;
+    if (!isWorkflowTab(wf)) return core();
+    if (wf.oncloud) return void (await saveInPlace(wf));
+    return tool("save_file")();
+  });
+  wrapCommand("Comfy.SaveWorkflowAs", (core) => (isWorkflowTab(workflows()?.activeWorkflow) ? tool("save_file")() : core()));
+  wrapCommand("Comfy.RenameWorkflow", (core) => (workflows()?.activeWorkflow?.oncloud ? toast("info", t("useSaveFile")) : core()));
+}
+
+function holdOnCloudTabs(store, held) {
+  for (const wf of store.workflows) if (wf.oncloud) wf.size = held ? -1 : wf.oncloudSize;
+}
+
+function watchStore() {
+  const store = workflows();
+  if (!store?.$onAction) return;
+  store.$onAction(({ name, args, after, onError }) => {
+    if (name === "closeWorkflow" && args[0]?.oncloud) {
+      args[0].size = -1;
+      forgetRecovery(args[0].filename);
+    }
+    if (name !== "syncWorkflows" && name !== "loadWorkflows") return;
+    if (syncDepth++ === 0) holdOnCloudTabs(store, true);
+    const release = () => {
+      if (--syncDepth === 0) holdOnCloudTabs(store, false);
+    };
+    after(release);
+    onError(release);
+  });
+}
+
+async function tabsRestored() {
+  const store = workflows();
+  const until = Date.now() + 10000;
+  while (store && !store.tabsRestored && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (const wf of store?.workflows || []) if (isWorkflowTab(wf) && !wf.oncloud) restored.add(wf);
+}
+
+async function adopt(store, wf, workflow) {
+  if (!store.isActive(wf)) {
+    const loaded = await wf.load();
+    if ((await app.loadGraphData(loaded.activeState, true, true, wf)) === false) {
+      return { loaded: false, name: wf.filename, reason: "failed" };
+    }
+  }
+  restored.delete(wf);
+  currentState(wf);
+  markSaved(wf, workflow);
+  return { loaded: true, name: wf.filename };
+}
+
+async function loadWorkfile(workflow, name) {
+  const store = workflows();
+  const existing = name && store?.getWorkflowByPath(workflowPath(name));
+  if (existing && !existing.oncloud && restored.has(existing)) {
+    if (!existing.isLoaded) await existing.load();
+    if (existing.isTemporary || existing.isModified) return adopt(store, existing, workflow);
+  }
+  if (existing?.isModified) return { loaded: false, name, reason: "unsaved" };
+  const backup = name ? recovery(name) : null;
+  if (existing && !store.isOpen(existing) && !existing.isLoaded) {
+    existing.size = -1;
+    await store.closeWorkflow(existing);
+  }
+  const loaded = await app.loadGraphData(backup || workflow, true, true, name || null);
+  if (loaded === false) return { loaded: false, name, reason: "failed" };
+  if (!name) return { loaded: true };
+  const wf = store?.activeWorkflow;
+  const copy = existing && wf && wf !== existing && wf.filename.startsWith(name + " (");
+  if (!wf || (wf.filename !== name && !copy)) return { loaded: false, name: wf?.filename, reason: "failed" };
+  if (copy) {
+    if (store.getWorkflowByPath(existing.path) === existing) {
+      existing.size = -1;
+      await store.closeWorkflow(existing);
+    }
+    renaming = true;
+    try {
+      await store.renameWorkflow(wf, workflowPath(name));
+    } finally {
+      renaming = false;
+    }
+  }
+  const state = currentState(wf);
+  if (!state) return { loaded: false, name: wf.filename, reason: "failed" };
+  markSaved(wf, backup ? workflow : state);
+  return { loaded: true, name };
+}
+
+function savedTarget(store, name, workflow) {
+  const named = store.getWorkflowByPath(workflowPath(name));
+  if (named?.oncloud) return named;
+  const active = store.activeWorkflow;
+  if (!isWorkflowTab(active) || (active.oncloud && active.filename !== name && !workflow)) return null;
+  if (workflow) return active.activeState?.id && active.activeState.id === workflow.id ? active : null;
+  return active.isTemporary && !active.oncloud ? active : null;
+}
+
+async function workfileSaved(name, workflow) {
+  const store = workflows();
+  const wf = name && store ? savedTarget(store, name, workflow) : null;
+  if (!wf) return { saved: false };
+  if (wf.filename !== name) {
+    forgetRecovery(wf.filename);
+    const other = store.getWorkflowByPath(workflowPath(name));
+    if (other && other.path !== wf.path && !(await forget(store, other))) return { saved: false, name: wf.filename };
+    wf.size = -1;
+    renaming = true;
+    try {
+      await store.renameWorkflow(wf, workflowPath(name));
+    } finally {
+      renaming = false;
+    }
+  }
+  const state = workflow || currentState(wf);
+  if (state) markSaved(wf, state);
+  return { saved: true, name: wf.filename };
+}
+
+function widenTabNames() {
+  const style = document.createElement("style");
+  style.textContent = ".workflow-tab .workflow-label{max-width:320px}";
+  document.head.append(style);
+}
 
 let current = {};
 
@@ -542,20 +793,8 @@ function setWidget(node, name, value) {
 const HANDLERS = {
   "graph.get": async () => ({ workflow: app.graph.serialize() }),
   "graph.prompt": async () => ({ prompt: (await app.graphToPrompt()).output }),
-  "graph.load": async ({ workflow, name }) => {
-    await app.loadGraphData(workflow, true, true, name || null);
-    return { loaded: true };
-  },
-  "workflow.saved": async ({ name }) => {
-    const store = app.extensionManager?.workflow;
-    const wf = store?.activeWorkflow;
-    if (!wf) return { saved: false };
-    if (name && wf.isTemporary && wf.filename !== name) await store.renameWorkflow(wf, "workflows/" + name + ".json");
-    wf.changeTracker?.captureCanvasState?.();
-    wf.changeTracker?.reset();
-    wf.isModified = false;
-    return { saved: true, name: wf.filename };
-  },
+  "graph.load": async ({ workflow, name }) => loadWorkfile(workflow, name),
+  "workflow.saved": async ({ name, workflow }) => workfileSaved(name, workflow),
   "nodes.load_versions": async () => ({ nodes: loadVersionNodes() }),
   "node.add_load_version": async ({ version, pack, directory, source, start, count }) => {
     const node = LiteGraph.createNode("OnCloudLoadVersion");
@@ -607,6 +846,7 @@ const HANDLERS = {
 };
 
 async function serve() {
+  await tabsRestored();
   for (;;) {
     let commands = [];
     try {
@@ -653,6 +893,10 @@ app.registerExtension({
       },
     });
     guardRuns();
+    wrapSaveCommands();
+    watchStore();
+    api.addEventListener("graphChanged", remember);
+    widenTabNames();
     await refresh();
     serve();
   },

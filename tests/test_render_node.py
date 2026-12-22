@@ -205,16 +205,19 @@ class WorkfileNameTest(unittest.TestCase):
             return handle.read().split("const HANDLERS = {", 1)[1]
 
     def test_graph_load_passes_the_name(self):
-        load = self.handlers().split('"graph.load":', 1)[1].split("},", 1)[0]
-        self.assertIn("name", load)
-        self.assertIn("app.loadGraphData(workflow, true, true, name || null)", load)
+        self.assertIn('"graph.load": async ({ workflow, name }) => loadWorkfile(workflow, name)', self.handlers())
+        with open(os.path.join(PACKAGE, pkg.WEB_DIRECTORY, "oncloud.js"), encoding="utf-8") as handle:
+            load = handle.read().split("async function loadWorkfile(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("app.loadGraphData(backup || workflow, true, true, name || null)", load)
 
     def test_workflow_saved_renames_and_marks_saved(self):
-        saved = self.handlers().split('"workflow.saved":', 1)[1].split("\n  },", 1)[0]
+        self.assertIn('"workflow.saved": async ({ name, workflow }) => workfileSaved(name, workflow)', self.handlers())
+        with open(os.path.join(PACKAGE, pkg.WEB_DIRECTORY, "oncloud.js"), encoding="utf-8") as handle:
+            saved = handle.read().split("async function workfileSaved(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("renameWorkflow", saved)
-        self.assertIn('"workflows/" + name + ".json"', saved)
-        self.assertIn("isTemporary", saved)
-        self.assertIn("changeTracker", saved)
+        self.assertIn("workflowPath(name)", saved)
+        self.assertIn("markSaved(wf, state)", saved)
+        self.assertIn("workflow || currentState(wf)", saved)
 
 
 if __name__ == "__main__":
