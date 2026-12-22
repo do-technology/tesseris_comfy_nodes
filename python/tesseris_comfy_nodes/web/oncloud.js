@@ -239,42 +239,55 @@ function decorateRender(node) {
   const channels = findWidget(node, "channels");
   const precision = findWidget(node, "pixel_type");
   const space = findWidget(node, "colorspace");
-  foldMore(node);
   if (channels) channels.options.getOptionLabel = (value) => label(CONTENTS, value);
   if (precision) precision.options.getOptionLabel = (value) => label(PRECISION, value);
-  const depthIsFloat = () => {
-    if (channels?.value === "z" && precision && precision.value !== "float") {
+  onChange(channels, "oncloudDepth", () => {
+    if (channels.value === "z" && precision && precision.value !== "float") {
       precision.value = "float";
       app.graph?.setDirtyCanvas(true, true);
     }
-  };
-  onChange(channels, "oncloudDepth", depthIsFloat);
-  onChange(precision, "oncloudDepth", depthIsFloat);
-  depthIsFloat();
+  });
   if (space?.type === "combo") {
     const list = colorspaces.list;
     space.options.values = !space.value || list.includes(space.value) ? [...list] : [space.value, ...list];
   }
-  addDestination(node);
+  if (!node.oncloudDecorated) {
+    node.oncloudDecorated = true;
+    refit(node, () => {
+      foldMore(node);
+      addDestination(node);
+    });
+  }
+}
+
+function refit(node, change) {
+  const auto = node.computeSize?.()[1];
+  const height = node.size?.[1];
+  const answer = change();
+  const fit = node.computeSize?.()[1];
+  if (auto !== undefined && fit !== undefined && height !== undefined) {
+    const next = Math.abs(height - auto) < 1 ? fit : Math.max(node.size[1], fit);
+    if (next !== node.size[1]) node.setSize([node.size[0], next]);
+  }
+  node.setDirtyCanvas?.(true, true);
+  return answer;
 }
 
 function foldMore(node) {
   const more = ["description", "version"].map((name) => findWidget(node, name)).filter(Boolean);
-  for (const w of more) {
-    w.advanced = true;
-    w.hidden = !node.showAdvanced;
-  }
-  if (more.length && !node.oncloudMore) {
-    const toggle = node.toggleAdvanced;
-    node.toggleAdvanced = function (...args) {
-      const answer = toggle?.apply(this, args);
-      foldMore(this);
-      return answer;
-    };
-    node.oncloudMore = true;
-  }
-  if (more.length && node.computeSize) node.setSize([node.size[0], node.computeSize()[1]]);
-  node.setDirtyCanvas?.(true, true);
+  if (!more.length) return;
+  for (const w of more) w.advanced = true;
+  const layout = node.getLayoutWidgets;
+  if (typeof layout !== "function") return;
+  node.getLayoutWidgets = function (...args) {
+    const widgets = layout.apply(this, args);
+    if (LiteGraph.vueNodesMode || this.showAdvanced) return widgets;
+    return widgets.filter((w) => !more.includes(w));
+  };
+  const toggle = node.toggleAdvanced;
+  node.toggleAdvanced = function (...args) {
+    return refit(this, () => toggle?.apply(this, args));
+  };
 }
 
 function destination() {
@@ -642,6 +655,9 @@ app.registerExtension({
     guardRuns();
     await refresh();
     serve();
+  },
+  async refreshComboInNodes() {
+    for (const node of renderNodes()) decorateRender(node);
   },
   async afterConfigureGraph() {
     await refreshVersion();

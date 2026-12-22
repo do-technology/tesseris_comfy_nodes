@@ -16,7 +16,7 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 - OnCloud · Render shows only what an artist chooses: Contents (Colour, Colour + alpha, Depth, Alpha only), Precision
   (Half, Float), Each Run and Colour space. OnCloud fills the folder, file name, first frame, padding and attributes
   itself, so they are no longer shown on the node.
-- Choosing Depth always writes Float, on the node and in the written files.
+- Choosing Depth on the node switches Precision to Float, and Depth is always written as Float.
 - Colour space is a list of the studio's colour spaces (ACEScg by default) instead of free text.
 - Version and Description moved under «More» on the node.
 - A line at the bottom of OnCloud · Render shows where the next Run lands: the pack, whether it is new or overwrites,
@@ -37,9 +37,16 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
   (`{"colorspaces": [...], "default": "ACEScg"}`) with a static fallback list when the request fails; a stored value
   missing from the list is kept. Contents and Precision labels use the combo `getOptionLabel`, so the stored values
   stay `rgb`/`rgba`/`z`/`a` and `half`/`float`.
-- Frontend 1.59.6 applies `advanced` only to Nodes 2.0 and the panel; on the classic canvas the page folds Version and
-  Description by setting `hidden` from `node.showAdvanced`, and wraps `toggleAdvanced` so «More» and the context menu's
-  Show Advanced agree.
+- Version and Description carry `advanced`. In frontend 1.59.6 that already hides them in Nodes 2.0, in the side panel
+  and in the classic canvas drawing, but the classic canvas layout (`getLayoutWidgets`) still reserves their rows. The
+  page filters them out of that layout while «More» is closed, only when Nodes 2.0 is off; it never sets `hidden`, so
+  Nodes 2.0's "Show advanced inputs" and the side panel still reach them. `toggleAdvanced` (also behind the context
+  menu's Show Advanced) refits the node: a node at its fitted height grows or shrinks to fit, a node the artist made
+  taller keeps its height.
+- Loading a workfile never changes its stored values: Depth forces Float only when the person picks Depth on the node
+  (a stored `z` + `half` stays as it is and is written as Float by `render()`).
+- Refresh Node Definitions (R) re-applies the labels, the colour space list (keeping a stored value missing from it)
+  and the folding through the `refreshComboInNodes` extension hook.
 - The destination line is a canvas-only custom widget (`oncloud_destination`, `serialize: false`) appended after the
   last input, so no stored widget position moves and it never reaches the prompt.
 - Host protocol: `graph.load` takes an optional `name` (the workfile basename without `.json`) and passes it to

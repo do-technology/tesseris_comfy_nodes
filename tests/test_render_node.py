@@ -174,11 +174,27 @@ class RenderPageTest(unittest.TestCase):
         self.assertIn("getOptionLabel", source)
         self.assertIn("toggleAdvanced", source)
 
-    def test_more_inputs_fold_on_the_canvas_too(self):
+    def test_more_inputs_fold_on_the_canvas_only(self):
         source = self.source()
         self.assertIn('["description", "version"]', source)
         self.assertIn("w.advanced = true", source)
-        self.assertIn("w.hidden = !node.showAdvanced", source)
+        self.assertNotIn(".hidden =", source)
+        layout = source.split("node.getLayoutWidgets = function", 1)[1].split("\n  };", 1)[0]
+        self.assertIn("LiteGraph.vueNodesMode", layout)
+        self.assertIn("this.showAdvanced", layout)
+
+    def test_loading_never_changes_stored_values_or_shrinks_below_the_artist(self):
+        source = self.source()
+        decorate = source.split("function decorateRender(node) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertNotIn("depthIsFloat();", decorate)
+        self.assertNotIn("onChange(precision", decorate)
+        refit = source.split("function refit(node, change) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("Math.max(node.size[1], fit)", refit)
+
+    def test_refresh_node_definitions_redecorates(self):
+        extension = self.source().split("app.registerExtension({", 1)[1]
+        hook = extension.split("refreshComboInNodes()", 1)[1].split("\n  },", 1)[0]
+        self.assertIn("decorateRender", hook)
 
 
 class WorkfileNameTest(unittest.TestCase):
