@@ -9,6 +9,52 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 ## [Unreleased]
 
 
+## [0.4.0] - 2026-12-22
+
+### Changed
+
+- OnCloud · Render shows only what an artist chooses: Contents (Colour, Colour + alpha, Depth, Alpha only), Precision
+  (Half, Float), Each Run and Colour space. OnCloud fills the folder, file name, first frame, padding and attributes
+  itself, so they are no longer shown on the node.
+- Choosing Depth on the node switches Precision to Float, and Depth is always written as Float.
+- Colour space is a list of the studio's colour spaces (ACEScg by default) instead of free text.
+- Version and Description moved under «More» on the node.
+- A line at the bottom of OnCloud · Render shows where the next Run lands: the pack, whether it is new or overwrites,
+  and the version.
+- The node has a one-line description and a «?» help with four steps, in English and Spanish.
+- The ComfyUI tab shows the name of the workfile that was opened or saved, never «Unsaved Workflow».
+
+#### Tech
+
+- `OnCloudRender.INPUT_TYPES` keeps every input name and its order, so `widgets_values` of saved workfiles and the
+  runner's by-name values stay valid: `directory`, `name`, `first_frame`, `padding` and `attributes` carry
+  `{"hidden": True}`; `description` and `version` carry `{"advanced": True}`; `colorspace` stays a free `STRING` in
+  Python. `OnCloudSaveEXRSequence` keeps its previous inputs unchanged.
+- `render()` writes `z` as float whatever `pixel_type` says.
+- `locales/en|es/nodeDefs.json` give the display name, description and input labels and tooltips; the help is
+  `web/docs/OnCloudRender.md` and `web/docs/OnCloudRender/es.md`.
+- `web/oncloud.js` turns `colorspace` into a combo in `beforeRegisterNodeDef`, filled from `GET /oncloud/colorspaces`
+  (`{"colorspaces": [...], "default": "ACEScg"}`) with a static fallback list when the request fails; a stored value
+  missing from the list is kept. Contents and Precision labels use the combo `getOptionLabel`, so the stored values
+  stay `rgb`/`rgba`/`z`/`a` and `half`/`float`.
+- Version and Description carry `advanced`. In frontend 1.59.6 that already hides them in Nodes 2.0, in the side panel
+  and in the classic canvas drawing, but the classic canvas layout (`getLayoutWidgets`) still reserves their rows. The
+  page filters them out of that layout while «More» is closed, only when Nodes 2.0 is off; it never sets `hidden`, so
+  Nodes 2.0's "Show advanced inputs" and the side panel still reach them. `toggleAdvanced` (also behind the context
+  menu's Show Advanced) refits the node: a node at its fitted height grows or shrinks to fit, a node the artist made
+  taller keeps its height.
+- Loading a workfile never changes its stored values: Depth forces Float only when the person picks Depth on the node
+  (a stored `z` + `half` stays as it is and is written as Float by `render()`).
+- Refresh Node Definitions (R) re-applies the labels, the colour space list (keeping a stored value missing from it)
+  and the folding through the `refreshComboInNodes` extension hook.
+- The destination line is a canvas-only custom widget (`oncloud_destination`, `serialize: false`) appended after the
+  last input, so no stored widget position moves and it never reaches the prompt.
+- Host protocol: `graph.load` takes an optional `name` (the workfile basename without `.json`) and passes it to
+  `app.loadGraphData(workflow, true, true, name)`; the new `workflow.saved {name}` renames a temporary active workflow
+  to `workflows/<name>.json` and marks it saved (change tracker reset, `isModified` false). It answers
+  `{saved, name}`.
+
+
 ## [0.3.1] - 2026-12-20
 
 ### Removed

@@ -25,6 +25,8 @@ const TEXT = {
     kind: "Pack class", status: "Status", rendered: "Rendered", run: "Run", models: "Models", seed: "Seed",
     params: "Parameters", graph: "Graph", inputs: "Inputs", aiClass: "AI class", workfile: "Workfile",
     changes: "What changed", compare: "Compare with", openGraph: "Open graph", close: "Close",
+    colour: "Colour", colourAlpha: "Colour + alpha", depth: "Depth", alphaOnly: "Alpha only", half: "Half", float: "Float",
+    more: "More", newDestination: "new", overwrites: "overwrites", noDestination: "Save File first to see where the Run lands",
   },
   es: {
     menu: "OnCloud", changeContext: "Cambiar contexto…", sceneBuilder: "Scene Builder", openFile: "Abrir archivo",
@@ -49,6 +51,8 @@ const TEXT = {
     kind: "Clase de pack", status: "Estado", rendered: "Renderizado", run: "Run", models: "Modelos", seed: "Semilla",
     params: "Parámetros", graph: "Grafo", inputs: "Entradas", aiClass: "Clase IA", workfile: "Archivo de trabajo",
     changes: "Qué ha cambiado", compare: "Comparar con", openGraph: "Abrir grafo", close: "Cerrar",
+    colour: "Color", colourAlpha: "Color + alfa", depth: "Profundidad", alphaOnly: "Solo alfa", half: "Half", float: "Float",
+    more: "Más", newDestination: "nuevo", overwrites: "sobrescribe", noDestination: "Primero Guardar archivo para ver dónde cae el Run",
   },
 };
 const t = (key, values) => Object.entries(values || {}).reduce((text, [name, value]) => text.replace("{" + name + "}", value),
@@ -61,6 +65,25 @@ async function oncloud(path, body) {
   if (!response.ok) throw new Error((data && (data.detail?.message || data.detail || data.error?.message)) || response.status);
   return data;
 }
+
+const CONTENTS = { rgb: "colour", rgba: "colourAlpha", z: "depth", a: "alphaOnly" };
+const PRECISION = { half: "half", float: "float" };
+const COLORSPACES = ["ACEScg", "ACES2065-1", "ACEScct", "Linear Rec.709 (sRGB)", "Linear P3-D65", "Linear Rec.2020",
+  "sRGB - Texture", "Raw"];
+let colorspaces = { list: COLORSPACES, default: "ACEScg" };
+
+async function loadColorspaces() {
+  try {
+    const data = await oncloud("colorspaces");
+    const list = (Array.isArray(data?.colorspaces) ? data.colorspaces : []).map(String).filter(Boolean);
+    if (list.length) colorspaces = { list, default: list.includes(data.default) ? data.default : list[0] };
+  } catch (error) {
+    colorspaces = { list: COLORSPACES, default: "ACEScg" };
+  }
+  for (const node of renderNodes()) decorateRender(node);
+}
+
+const colorspacesReady = loadColorspaces();
 
 function toast(severity, detail) {
   app.extensionManager?.toast?.add({ severity, summary: "OnCloud", detail, life: 5000 });
@@ -162,8 +185,16 @@ function el(tag, css, text) {
   return node;
 }
 
+function renderNodes() {
+  return (app.graph?._nodes || []).filter((node) => node.type === "OnCloudRender");
+}
+
 function renderNode() {
-  return app.graph?._nodes?.find((node) => node.type === "OnCloudRender");
+  return renderNodes()[0];
+}
+
+function findWidget(node, name) {
+  return node?.widgets?.find((w) => w.name === name);
 }
 
 function widgetValue(node, name) {
@@ -185,18 +216,115 @@ function addRender() {
   refreshVersion();
 }
 
+function onChange(widget, flag, run) {
+  if (!widget || widget[flag]) return;
+  const previous = widget.callback;
+  widget.callback = function (...args) {
+    const answer = previous?.apply(this, args);
+    run();
+    return answer;
+  };
+  widget[flag] = true;
+}
+
 function watchRender(node) {
-  for (const name of ["description", "each_run", "version"]) {
-    const widget = node?.widgets?.find((w) => w.name === name);
-    if (!widget || widget.oncloudWatched) continue;
-    const previous = widget.callback;
-    widget.callback = function (...args) {
-      const answer = previous?.apply(this, args);
-      refreshSoon();
-      return answer;
-    };
-    widget.oncloudWatched = true;
+  for (const name of ["description", "each_run", "version"]) onChange(findWidget(node, name), "oncloudWatched", refreshSoon);
+  decorateRender(node);
+}
+
+const label = (table, value) => (table[value] ? t(table[value]) : String(value ?? ""));
+
+function decorateRender(node) {
+  if (!node) return;
+  const channels = findWidget(node, "channels");
+  const precision = findWidget(node, "pixel_type");
+  const space = findWidget(node, "colorspace");
+  if (channels) channels.options.getOptionLabel = (value) => label(CONTENTS, value);
+  if (precision) precision.options.getOptionLabel = (value) => label(PRECISION, value);
+  onChange(channels, "oncloudDepth", () => {
+    if (channels.value === "z" && precision && precision.value !== "float") {
+      precision.value = "float";
+      app.graph?.setDirtyCanvas(true, true);
+    }
+  });
+  if (space?.type === "combo") {
+    const list = colorspaces.list;
+    space.options.values = !space.value || list.includes(space.value) ? [...list] : [space.value, ...list];
   }
+  if (!node.oncloudDecorated) {
+    node.oncloudDecorated = true;
+    refit(node, () => {
+      foldMore(node);
+      addDestination(node);
+    });
+  }
+}
+
+function refit(node, change) {
+  const auto = node.computeSize?.()[1];
+  const height = node.size?.[1];
+  const answer = change();
+  const fit = node.computeSize?.()[1];
+  if (auto !== undefined && fit !== undefined && height !== undefined) {
+    const next = Math.abs(height - auto) < 1 ? fit : Math.max(node.size[1], fit);
+    if (next !== node.size[1]) node.setSize([node.size[0], next]);
+  }
+  node.setDirtyCanvas?.(true, true);
+  return answer;
+}
+
+function foldMore(node) {
+  const more = ["description", "version"].map((name) => findWidget(node, name)).filter(Boolean);
+  if (!more.length) return;
+  for (const w of more) w.advanced = true;
+  const layout = node.getLayoutWidgets;
+  if (typeof layout !== "function") return;
+  node.getLayoutWidgets = function (...args) {
+    const widgets = layout.apply(this, args);
+    if (LiteGraph.vueNodesMode || this.showAdvanced) return widgets;
+    return widgets.filter((w) => !more.includes(w));
+  };
+  const toggle = node.toggleAdvanced;
+  node.toggleAdvanced = function (...args) {
+    return refit(this, () => toggle?.apply(this, args));
+  };
+}
+
+function destination() {
+  if (!plan) return t("noDestination");
+  return [plan.pack, plan.mode === "overwrite" ? t("overwrites") : t("newDestination"), plan.version].filter(Boolean).join(" · ");
+}
+
+function addDestination(node) {
+  if (!node.addCustomWidget || findWidget(node, "oncloud_destination")) return;
+  let moreFrom = Infinity;
+  node.addCustomWidget({
+    name: "oncloud_destination",
+    type: "oncloud_destination",
+    value: "",
+    serialize: false,
+    options: { serialize: false },
+    computeSize: (width) => [width, 26],
+    draw(ctx, owner, width, y) {
+      const more = t("more") + (owner.showAdvanced ? " \u25B4" : " \u25BE");
+      ctx.save();
+      ctx.font = "12px Inter, sans-serif";
+      ctx.textBaseline = "middle";
+      const moreWidth = ctx.measureText(more).width;
+      ctx.fillStyle = plan?.mode === "overwrite" ? AMBER : "#9FC3E0";
+      ctx.fillText(destination(), 15, y + 13, Math.max(0, width - moreWidth - 45));
+      ctx.fillStyle = "#36B7F0";
+      ctx.textAlign = "right";
+      ctx.fillText(more, width - 15, y + 13);
+      ctx.restore();
+      moreFrom = width - 15 - moreWidth;
+    },
+    mouse(event, pos, owner) {
+      if (!["pointerdown", "mousedown"].includes(event?.type) || pos[0] < moreFrom) return false;
+      owner.toggleAdvanced?.();
+      return true;
+    },
+  });
 }
 
 let plan = null;
@@ -224,6 +352,7 @@ async function refreshVersion() {
     }
   }
   if (panel) renderPanel(panel);
+  app.graph?.setDirtyCanvas(true, false);
 }
 
 function newestFirst(packs) {
@@ -413,9 +542,19 @@ function setWidget(node, name, value) {
 const HANDLERS = {
   "graph.get": async () => ({ workflow: app.graph.serialize() }),
   "graph.prompt": async () => ({ prompt: (await app.graphToPrompt()).output }),
-  "graph.load": async ({ workflow }) => {
-    await app.loadGraphData(workflow);
+  "graph.load": async ({ workflow, name }) => {
+    await app.loadGraphData(workflow, true, true, name || null);
     return { loaded: true };
+  },
+  "workflow.saved": async ({ name }) => {
+    const store = app.extensionManager?.workflow;
+    const wf = store?.activeWorkflow;
+    if (!wf) return { saved: false };
+    if (name && wf.isTemporary && wf.filename !== name) await store.renameWorkflow(wf, "workflows/" + name + ".json");
+    wf.changeTracker?.captureCanvasState?.();
+    wf.changeTracker?.reset();
+    wf.isModified = false;
+    return { saved: true, name: wf.filename };
   },
   "nodes.load_versions": async () => ({ nodes: loadVersionNodes() }),
   "node.add_load_version": async ({ version, pack, directory, source, start, count }) => {
@@ -494,6 +633,12 @@ app.registerExtension({
   name: "OnCloud.Workstation",
   commands: COMMANDS.map(([id, key, run]) => ({ id, label: t(key), function: run })),
   menuCommands: MENU,
+  async beforeRegisterNodeDef(nodeType, nodeData) {
+    const optional = nodeData?.name === "OnCloudRender" ? nodeData.input?.optional : null;
+    if (!optional?.colorspace) return;
+    await Promise.race([colorspacesReady, new Promise((resolve) => setTimeout(resolve, 1500))]);
+    optional.colorspace = [[...colorspaces.list], { ...(optional.colorspace[1] || {}), default: colorspaces.default }];
+  },
   async setup() {
     app.extensionManager.registerSidebarTab({
       id: "oncloud",
@@ -510,6 +655,9 @@ app.registerExtension({
     guardRuns();
     await refresh();
     serve();
+  },
+  async refreshComboInNodes() {
+    for (const node of renderNodes()) decorateRender(node);
   },
   async afterConfigureGraph() {
     await refreshVersion();

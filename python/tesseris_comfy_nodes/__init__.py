@@ -1,7 +1,7 @@
 """OnCloud Studio custom nodes for ComfyUI: input markers, Load version, Render and float EXR sequences, and the OnCloud
 menu and panel of the workstation frontend (``web/oncloud.js``)."""
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 from .nodes import MARKERS, NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS, OUTPUTS
 

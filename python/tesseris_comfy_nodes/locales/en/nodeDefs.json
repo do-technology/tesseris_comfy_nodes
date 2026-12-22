@@ -1,0 +1,32 @@
+{
+  "OnCloudRender": {
+    "display_name": "OnCloud · Render",
+    "description": "Writes the EXR frames of each Run into the task's pack and registers the version.",
+    "inputs": {
+      "channels": {
+        "name": "Contents",
+        "tooltip": "What the EXR frames contain. Depth is always written as Float."
+      },
+      "pixel_type": {
+        "name": "Precision",
+        "tooltip": "Bits per channel: Half (16-bit) or Float (32-bit)."
+      },
+      "each_run": {
+        "name": "Each Run",
+        "tooltip": "Create new pack each Run, or render over the newest pack."
+      },
+      "colorspace": {
+        "name": "Colour space",
+        "tooltip": "Colour space of the written pixels."
+      },
+      "description": {
+        "name": "Description",
+        "tooltip": "Description of the version the Run renders into."
+      },
+      "version": {
+        "name": "Version",
+        "tooltip": "Empty: the version linked to the workfile's number."
+      }
+    }
+  }
+}

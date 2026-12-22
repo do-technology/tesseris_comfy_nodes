@@ -9,7 +9,7 @@ from tesseris_comfy_nodes import exr
 
 class SmokeTest(unittest.TestCase):
     def test_import_and_version(self):
-        self.assertEqual(pkg.__version__, "0.3.1")
+        self.assertEqual(pkg.__version__, "0.4.0")
 
     def test_every_node_declares_comfy_api(self):
         for name, node in pkg.NODE_CLASS_MAPPINGS.items():
@@ -38,7 +38,7 @@ class FrontendTest(unittest.TestCase):
     def test_every_op_the_workstation_host_sends_has_a_handler(self):
         handlers = self.source().split("const HANDLERS = {", 1)[1]
         for op in ("graph.get", "graph.prompt", "graph.load", "nodes.load_versions", "node.add_load_version",
-                   "node.set_version", "context.changed", "toast"):
+                   "node.set_version", "context.changed", "toast", "workflow.saved"):
             self.assertIn('"%s":' % op, handlers, op)
 
     def test_every_menu_command_exists_in_both_languages(self):
