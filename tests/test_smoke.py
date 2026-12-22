@@ -73,9 +73,9 @@ class FrontendTest(unittest.TestCase):
 
     def test_failed_or_foreign_load_is_not_adopted(self):
         load = self.body("async function loadWorkfile(")
-        self.assertIn("if (loaded === false) return { loaded: false };", load)
+        self.assertIn("if (loaded === false) return { loaded: false, name, reason: \"failed\" };", load)
         self.assertIn("wf.filename !== name", load)
-        self.assertLess(load.index("wf.filename !== name"), load.index("markSaved(wf, state)"))
+        self.assertLess(load.index("wf.filename !== name"), load.index("markSaved(wf, backup ? workflow : state)"))
 
     def test_saved_marks_only_the_tab_that_holds_the_workfile(self):
         target = self.body("function savedTarget(")
@@ -83,8 +83,41 @@ class FrontendTest(unittest.TestCase):
         self.assertIn("active.activeState.id === workflow.id", target)
         self.assertNotIn("return store.activeWorkflow", target)
 
-    def test_forget_keeps_unsaved_edits(self):
+    def test_open_tab_with_unsaved_edits_is_never_reloaded(self):
+        load = self.body("async function loadWorkfile(")
+        refuse = 'if (existing?.isModified) return { loaded: false, name, reason: "unsaved" };'
+        self.assertIn(refuse, load)
+        self.assertLess(load.index(refuse), load.index("await app.loadGraphData("))
         self.assertIn("if (wf.isModified) return false;", self.body("async function forget("))
+
+    def test_old_open_tab_changes_only_after_a_successful_load(self):
+        load = self.body("async function loadWorkfile(")
+        loaded = load.index("await app.loadGraphData(")
+        self.assertNotIn("forget(", load)
+        self.assertNotIn("closeWorkflow", load[:loaded].split("!store.isOpen(existing) && !existing.isLoaded", 1)[0])
+        self.assertLess(loaded, load.index("if (copy) {"))
+        self.assertLess(load.index("if (loaded === false)"), load.index("if (copy) {"))
+        self.assertIn('if (loaded === false) return { loaded: false, name, reason: "failed" };', load)
+
+    def test_unsaved_edits_survive_a_page_reload(self):
+        source = self.source()
+        self.assertIn('api.addEventListener("graphChanged", remember)', source)
+        self.assertIn("localStorage.setItem(RECOVERY + wf.filename", self.body("function remember("))
+        load = self.body("async function loadWorkfile(")
+        self.assertIn("app.loadGraphData(backup || workflow, true, true, name || null)", load)
+        self.assertIn("markSaved(wf, backup ? workflow : state)", load)
+        self.assertIn("forgetRecovery(wf.filename)", self.body("function markSaved("))
+        self.assertIn("forgetRecovery(args[0].filename)", self.body("function watchStore("))
+        self.assertIn("forgetRecovery(wf.filename)", self.body("async function workfileSaved("))
+
+    def test_draft_restored_tab_keeps_its_edits(self):
+        load = self.body("async function loadWorkfile(")
+        self.assertLess(load.index("restored.has(existing)"), load.index("existing?.isModified"))
+        adopt = self.body("async function adopt(")
+        self.assertIn("markSaved(wf, workflow)", adopt)
+        self.assertNotIn("loadGraphData(workflow", adopt)
+        self.assertIn("existing.isTemporary || existing.isModified", load)
+        self.assertIn("restored.add(wf)", self.body("async function tabsRestored("))
 
     def test_save_commands_wrap_the_core_ones(self):
         source = self.source()
@@ -102,8 +135,14 @@ class FrontendTest(unittest.TestCase):
         self.assertIn('"closeWorkflow"', hook)
         self.assertIn('"syncWorkflows"', hook)
         self.assertIn('"loadWorkflows"', hook)
-        self.assertIn("after(restore)", hook)
-        self.assertIn("onError(restore)", hook)
+        self.assertIn("syncDepth++ === 0", hook)
+        self.assertIn("--syncDepth === 0", hook)
+        self.assertIn("after(release)", hook)
+        self.assertIn("onError(release)", hook)
+        hold = self.body("function holdOnCloudTabs(")
+        self.assertIn("wf.oncloud", hold)
+        self.assertNotIn("isTemporary", hold)
+        self.assertIn("syncDepth ? -1", self.body("function markSaved("))
         hooks = self.body("function markSaved(")
         self.assertIn("wf.rename = async function", hooks)
         self.assertIn("wf.delete = async function", hooks)
@@ -116,6 +155,7 @@ class FrontendTest(unittest.TestCase):
         serve = self.body("async function serve(")
         self.assertIn("await tabsRestored();", serve)
         self.assertIn("store.tabsRestored", self.body("async function tabsRestored("))
+        self.assertNotIn("Comfy.Workflow.Persist", self.source())
 
 
 class SequenceTest(unittest.TestCase):

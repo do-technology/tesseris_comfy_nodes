@@ -21,8 +21,10 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 - Saving a workfile that is not the active tab (the Save in the question before closing it) never opens Save File: it
   shows OnCloud's message and the tab stays open with its changes.
 - The tab shows longer workfile names before cutting them (320 px instead of 150 px).
-- Closing and opening the same workfile again no longer opens a second tab with « (2)». A tab with unsaved changes is
-  kept, and the workfile then opens in a second tab.
+- Closing and opening the same workfile again no longer opens a second tab with « (2)». When the workfile is already
+  open with unsaved changes, it is not opened again: that tab stays with its changes and OnCloud says so.
+- Unsaved changes survive reloading the page (F5): the workfile comes back with the changes and shows the dot and `*`
+  until it is saved.
 
 #### Tech
 
@@ -37,9 +39,15 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
   opens `tool/save_file`, but only for the active tab; `name_mismatch`, `workfile_failed` and any other error show the
   host's message. A refused save is remembered, and with ComfyUI autosave on (the host pins it off) `save()` rejects at
   once instead of POSTing again.
-- `graph.load {workflow, name}` forgets an existing unmodified `workflows/<name>.json` tab (temporary, closed when not
-  active), loads, and only when `loadGraphData` did not return `false` and the active workflow is named `name` captures
-  the canvas and marks it saved. Otherwise it answers `{loaded: false, name}` so the host does not adopt the file.
+- `graph.load {workflow, name}`:
+  - a tab named `name` with unsaved changes: answers `{loaded: false, name, reason: "unsaved"}` before loading anything;
+  - a non-OnCloud tab of that name that ComfyUI restored after a reload (temporary, or with a draft that differs from its
+    file): it is adopted without replacing its graph, `workflow` becomes the saved baseline, so the dot shows when the
+    restored graph differs from the file;
+  - otherwise it loads (the page's recovery copy of the workfile when there is one) and changes no other tab until
+    `loadGraphData` did not return `false` and the active tab is the workfile (or ComfyUI's « (n)» copy of it, which
+    then replaces the old unmodified tab and takes its name). Then it marks the canvas saved, or `workflow` when a
+    recovery copy was loaded. Any failure answers `{loaded: false, name, reason: "failed"}`.
 - `workflow.saved {name, workflow?}` marks only the tab that holds the workfile: the OnCloud tab already named `name`;
   otherwise the active workflow tab when its graph id equals `workflow.id`, or, without `workflow`, a temporary
   non-OnCloud active tab. That tab is renamed locally to `workflows/<name>.json` when needed and `workflow` (or the
@@ -47,11 +55,17 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 - The core `Comfy.SaveWorkflow`, `Comfy.SaveWorkflowAs` and `Comfy.RenameWorkflow` commands are wrapped in place
   (their labels, icons and keybindings stay); tabs outside `workflows/` run the core function. No keybinding is added.
 - A `$onAction` hook on the workflow store sets `size = -1` on an OnCloud workflow before `closeWorkflow` (the store
-  drops it), and on every OnCloud workflow during `syncWorkflows` and `loadWorkflows`, restoring the saved size after
-  the action or its error, so the Workflows sidebar refresh skips them like temporary tabs and never replaces one with
-  a userdata copy of the same name.
+  drops it). During `syncWorkflows` and `loadWorkflows` every workflow flagged `oncloud` has `size = -1`; a depth counter
+  restores the saved sizes when the last running sync ends, also on error. The Workflows sidebar refresh therefore skips
+  them like temporary tabs and never replaces one with a userdata copy of the same name.
+- ComfyUI does not restore a draft of a persisted workflow that has no userdata file, so the page keeps its own
+  recovery copy: on `graphChanged` the active modified OnCloud workflow is written to `localStorage`
+  (`oncloud.recovery.<name>`). It is removed when the workfile is saved, renamed or closed.
 - The host command loop starts after ComfyUI has restored its tabs (`workflowStore.tabsRestored`, at most 10 s), so a
-  `graph.load` the host sends on the first poll after a page reload is not covered by ComfyUI's own draft restore.
+  `graph.load` the host sends on the first poll after a page reload is not covered by ComfyUI's own restore. The tabs
+  present at that moment are the ones `graph.load` may adopt.
+- ComfyUI's store `renameWorkflow` still moves the draft and the bookmark to the requested path after the instance
+  `rename()` refuses, so a sidebar rename of an OnCloud tab can leave its ComfyUI draft under the other name.
 - A style rule `.workflow-tab .workflow-label{max-width:320px}` widens the tab label.
 - ComfyUI's own paths that write workflows to userdata are not changed for other tabs (for example the app builder's
   Save As).

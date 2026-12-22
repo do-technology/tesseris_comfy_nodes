@@ -208,7 +208,7 @@ class WorkfileNameTest(unittest.TestCase):
         self.assertIn('"graph.load": async ({ workflow, name }) => loadWorkfile(workflow, name)', self.handlers())
         with open(os.path.join(PACKAGE, pkg.WEB_DIRECTORY, "oncloud.js"), encoding="utf-8") as handle:
             load = handle.read().split("async function loadWorkfile(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("app.loadGraphData(workflow, true, true, name || null)", load)
+        self.assertIn("app.loadGraphData(backup || workflow, true, true, name || null)", load)
 
     def test_workflow_saved_renames_and_marks_saved(self):
         self.assertIn('"workflow.saved": async ({ name, workflow }) => workfileSaved(name, workflow)', self.handlers())
