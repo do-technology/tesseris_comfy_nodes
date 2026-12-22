@@ -158,8 +158,16 @@ function autosaving() {
   return app.extensionManager?.setting?.get?.("Comfy.Workflow.AutoSave") === "after delay";
 }
 
+function withCanvasSizes(state, canvas) {
+  const sizes = new Map((canvas?.nodes || []).filter((node) => node.type === "OnCloudRender")
+    .map((node) => [String(node.id), node.size]));
+  if (!sizes.size || !Array.isArray(state?.nodes)) return state;
+  return { ...state, nodes: state.nodes.map((node) => (node.type === "OnCloudRender" && sizes.has(String(node.id))
+    ? { ...node, size: sizes.get(String(node.id)) } : node)) };
+}
+
 function markSaved(wf, state) {
-  const text = JSON.stringify(state);
+  const text = JSON.stringify(withCanvasSizes(state, wf.activeState));
   wf.oncloudSize = text.length;
   wf.size = syncDepth ? -1 : text.length;
   wf.lastModified = Date.now();
@@ -191,6 +199,7 @@ function markSaved(wf, state) {
 }
 
 function currentState(wf) {
+  if (workflows()?.isActive(wf)) for (const node of renderNodes()) watchRender(node);
   wf.changeTracker?.prepareForSave?.();
   return wf.activeState ? JSON.parse(JSON.stringify(wf.activeState)) : null;
 }
@@ -283,6 +292,7 @@ async function adopt(store, wf, workflow) {
     }
   }
   restored.delete(wf);
+  currentState(wf);
   markSaved(wf, workflow);
   return { loaded: true, name: wf.filename };
 }

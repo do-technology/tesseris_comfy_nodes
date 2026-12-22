@@ -20,6 +20,8 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
   and Rename points to it. Subgraph blueprint tabs keep ComfyUI's own Save and Save As.
 - Saving a workfile that is not the active tab (the Save in the question before closing it) never opens Save File: it
   shows OnCloud's message and the tab stays open with its changes.
+- Opening a workfile that has an OnCloud · Render node never shows it as changed, also when it was saved by an older
+  version, by someone else, or with «More» open: the node size the page adjusts on opening is not an edit.
 - The tab shows longer workfile names before cutting them (320 px instead of 150 px).
 - Closing and opening the same workfile again no longer opens a second tab with « (2)». When the workfile is already
   open with unsaved changes, it is not opened again: that tab stays with its changes and OnCloud says so.
@@ -34,6 +36,11 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
   and gives it instance overrides: `save()` calls `saveInPlace` and rejects with the real error (so the dirty-close
   dialog's Save aborts the close instead of losing edits), `rename()` shows «Use OnCloud Save File for a new version»
   and changes nothing, `delete()` does nothing (ComfyUI's delete then only closes the tab).
+- Every baseline capture first decorates the root graph's OnCloud · Render nodes synchronously (`watchRender`, which is
+  idempotent), so the load-time refit is already in the captured state. `markSaved` also copies the canvas size of each
+  OnCloud · Render node into a baseline that comes from disk (`withCanvasSizes`), because that refit (the only
+  serialized change decoration makes) would otherwise differ from a file written by an older page. A size change of
+  that node is therefore never shown as unsaved.
 - `saveInPlace(wf)` runs `prepareForSave()`, POSTs `{name, workflow}` to `/oncloud/workfile/save` (name = the workflow
   filename without `.json`) and calls `markSaved` on 200. A 409 whose `detail.code` or `code` is `save_file_first`
   opens `tool/save_file`, but only for the active tab; `name_mismatch`, `workfile_failed` and any other error show the

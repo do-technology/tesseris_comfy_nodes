@@ -99,6 +99,15 @@ class FrontendTest(unittest.TestCase):
         self.assertLess(load.index("if (loaded === false)"), load.index("if (copy) {"))
         self.assertIn('if (loaded === false) return { loaded: false, name, reason: "failed" };', load)
 
+    def test_load_time_decoration_is_not_an_edit(self):
+        self.assertIn("watchRender(node)", self.body("function currentState("))
+        self.assertIn("JSON.stringify(withCanvasSizes(state, wf.activeState))", self.body("function markSaved("))
+        sizes = self.body("function withCanvasSizes(")
+        self.assertIn('node.type === "OnCloudRender"', sizes)
+        self.assertIn("size: sizes.get(", sizes)
+        adopt = self.body("async function adopt(")
+        self.assertLess(adopt.index("currentState(wf)"), adopt.index("markSaved(wf, workflow)"))
+
     def test_unsaved_edits_survive_a_page_reload(self):
         source = self.source()
         self.assertIn('api.addEventListener("graphChanged", remember)', source)
