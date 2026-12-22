@@ -1,0 +1,32 @@
+{
+  "OnCloudRender": {
+    "display_name": "OnCloud · Render",
+    "description": "Escribe los fotogramas EXR de cada Run en el pack de la tarea y registra la versión.",
+    "inputs": {
+      "channels": {
+        "name": "Contenido",
+        "tooltip": "Qué contienen los fotogramas EXR. La profundidad siempre se escribe en Float."
+      },
+      "pixel_type": {
+        "name": "Precisión",
+        "tooltip": "Bits por canal: Half (16 bits) o Float (32 bits)."
+      },
+      "each_run": {
+        "name": "Cada Run",
+        "tooltip": "Crear un pack nuevo en cada Run, o renderizar sobre el pack más reciente."
+      },
+      "colorspace": {
+        "name": "Espacio de color",
+        "tooltip": "Espacio de color de los píxeles escritos."
+      },
+      "description": {
+        "name": "Descripción",
+        "tooltip": "Descripción de la versión en la que renderiza el Run."
+      },
+      "version": {
+        "name": "Versión",
+        "tooltip": "Vacío: la versión ligada al número del archivo de trabajo."
+      }
+    }
+  }
+}

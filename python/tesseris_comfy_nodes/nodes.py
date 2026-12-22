@@ -221,30 +221,48 @@ SAVE = {
     "padding": ("INT", {"default": 4, "min": 1, "max": 10}),
 }
 OPTIONAL = {"images": ("IMAGE",), "mask": ("MASK",), "frames": (FRAMES,)}
-WORKSTATION = {
-    "description": ("STRING", {"default": "comfy", "tooltip": "Description of the version the Run renders into."}),
-    "each_run": (["new pack", "overwrite"], {"tooltip": "Create new pack each Run, or render over the newest pack."}),
-    "version": ("STRING", {"default": "", "tooltip": "Empty: the version linked to the workfile's number."}),
-    "colorspace": ("STRING", {"default": "ACEScg"}),
-}
+RENDER_DESCRIPTION = "Writes the EXR frames of each Run into the task's pack and registers the version."
+
+
+def _filled(spec):
+    """Return a copy of an input spec that the page hides because OnCloud fills its value before each Run."""
+    return (spec[0], dict(spec[1], hidden=True))
 
 
 class OnCloudRender:
     @classmethod
     def INPUT_TYPES(cls):
         return {
-            "required": dict(SAVE),
-            "optional": dict(OPTIONAL, attributes=("STRING", {"default": "{}", "multiline": True}), layers=(LAYERS,),
-                             **WORKSTATION),
+            "required": {
+                "directory": _filled(SAVE["directory"]),
+                "name": _filled(SAVE["name"]),
+                "first_frame": _filled(SAVE["first_frame"]),
+                "channels": (list(exr.CHANNELS), {"default": "rgb", "tooltip": "What the EXR frames contain. Depth is always written as Float."}),
+                "pixel_type": (["half", "float"], {"default": "half", "tooltip": "Bits per channel: Half (16-bit) or Float (32-bit)."}),
+                "padding": _filled(SAVE["padding"]),
+            },
+            "optional": dict(
+                OPTIONAL,
+                attributes=("STRING", {"default": "{}", "multiline": True, "hidden": True}),
+                layers=(LAYERS,),
+                description=("STRING", {"default": "comfy", "advanced": True, "tooltip": "Description of the version the Run renders into."}),
+                each_run=(["new pack", "overwrite"], {"tooltip": "Create new pack each Run, or render over the newest pack."}),
+                version=("STRING", {"default": "", "advanced": True, "tooltip": "Empty: the version linked to the workfile's number."}),
+                colorspace=("STRING", {"default": "ACEScg", "tooltip": "Colour space of the written pixels."}),
+            ),
         }
 
     RETURN_TYPES = ()
     FUNCTION = "render"
     OUTPUT_NODE = True
     CATEGORY = "OnCloud"
+    DESCRIPTION = RENDER_DESCRIPTION
 
     def render(self, directory, name, first_frame, channels, pixel_type, padding, images=None, mask=None, frames=None, attributes="{}", layers=None,
                **_workstation):
+        """Write the EXR sequence; depth (``z``) is always written as float, whatever ``pixel_type`` says."""
+        if channels == "z":
+            pixel_type = "float"
         written = _save(directory, name, first_frame, channels, pixel_type, padding, images, mask, frames, exr.attributes(attributes), layers)
         return {"ui": {"oncloud_render": [{"directory": directory, "name": name, "files": len(written), "first": written[0], "last": written[-1]}]}}
 
