@@ -9,6 +9,37 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 ## [Unreleased]
 
 
+## [0.5.0] - 2026-12-24
+
+### Changed
+
+- The OnCloud panel keeps the context at the top and replaces its buttons with one tools icon next to Details. Hovering
+  or clicking it opens every OnCloud menu item, in the menu's order, beside the panel; a click keeps it open until an
+  item, another click or Esc. Clicking the project · shot · task line still opens Change Context.
+- Below the context the panel has four sections that start folded, each with a one-line summary: Imported, Version,
+  Farm and Presets. Click a title to open or close it; the panel remembers what was left open.
+
+### Added
+
+- Imported lists every OnCloud · Load version node of the graph as latest or with the newer version available; the
+  button opens the Updater and clicking a row selects the node.
+- Farm shows the batches sent from ComfyUI in the project with how many shots ended, and opens the batch in the portal.
+- Presets shows the presets available for the task and your drafts.
+- Details (the (i) button) shows the whole context: project, entity, frames, task, status, work folder and file.
+
+#### Tech
+
+- Needs `tesseris_comfy` 0.8.0 (`POST /oncloud/loads` with the page's Load version nodes, `GET /oncloud/batches`);
+  presets come from `GET /oncloud/presets` (entity type of the task, newest of each family). A newer answer always
+  wins over an older one.
+- The tools menu opens and closes without rebuilding the panel, so a click with the menu open is not lost; it follows
+  the panel when it scrolls and opens on the other side when there is no room. Arrow keys move through it, Esc closes
+  it and returns focus; a rebuild keeps the focused control.
+- Section state is stored per browser in `localStorage` (`oncloud.panel.open`). Imported refreshes after Import,
+  Update (`node.add_load_version`, `node.set_version`) and a graph load; Farm refreshes every minute while open.
+- Owner design of 2026-12-24 (artifact 4t1vvujJa4U88aQSm9WFnL v3), PLAN-2026-12-01-comfyui-oncloud-ai-passes P8.
+
+
 ## [0.4.1] - 2026-12-22
 
 ### Changed

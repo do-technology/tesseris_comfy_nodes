@@ -9,7 +9,7 @@ from tesseris_comfy_nodes import exr
 
 class SmokeTest(unittest.TestCase):
     def test_import_and_version(self):
-        self.assertEqual(pkg.__version__, "0.4.1")
+        self.assertEqual(pkg.__version__, "0.5.0")
 
     def test_every_node_declares_comfy_api(self):
         for name, node in pkg.NODE_CLASS_MAPPINGS.items():
@@ -18,6 +18,65 @@ class SmokeTest(unittest.TestCase):
             self.assertIn(name, pkg.NODE_DISPLAY_NAME_MAPPINGS)
         self.assertLessEqual(set(pkg.MARKERS) | set(pkg.OUTPUTS), set(pkg.NODE_CLASS_MAPPINGS))
         self.assertTrue(pkg.NODE_CLASS_MAPPINGS["OnCloudRender"].OUTPUT_NODE)
+
+
+class PanelTest(unittest.TestCase):
+    """Owner design of 2026-12-24 (artifact 4t1vvujJa4U88aQSm9WFnL v3): tools icon, folding sections."""
+
+    def source(self):
+        folder = os.path.join(os.path.dirname(pkg.__file__), pkg.WEB_DIRECTORY)
+        with open(os.path.join(folder, "oncloud.js"), encoding="utf-8") as handle:
+            return handle.read()
+
+    def body(self, signature):
+        return self.source().split(signature, 1)[1].split("\n}\n", 1)[0]
+
+    def test_the_context_keeps_one_tools_icon_instead_of_the_buttons(self):
+        panel = self.body("function renderPanel(")
+        self.assertIn("toolsIcon()", panel)
+        self.assertIn("detailsIcon()", panel)
+        for gone in ('t("openFolder")', 't("copyPath")', 't("browser")'):
+            self.assertNotIn(gone, panel)
+
+    def test_the_tools_menu_is_the_oncloud_menu_and_opens_on_hover_or_click(self):
+        import re
+        source = self.source()
+        groups = source.split("const TOOL_GROUPS = [", 1)[1].split("];", 1)[0]
+        menu = source.split("const MENU = [", 1)[1].split("];", 1)[0]
+        self.assertEqual(re.findall(r'"(\w+)"', groups), re.findall(r'"oncloud\.(\w+)"', menu))
+        self.assertIn("TOOL_GROUPS.map(", self.body("function openTools("))
+        icon = self.body("function toolsIcon(")
+        for event in ('"mouseenter"', '"mouseleave"', "onclick"):
+            self.assertIn(event, icon)
+        self.assertIn('"aria-haspopup", "menu"', icon)
+        self.assertIn('event.key === "Escape"', self.source())
+
+    def test_sections_start_folded_and_remember_what_was_opened(self):
+        source = self.source()
+        self.assertIn('const SECTIONS = ["imported", "version", "farm", "presets"];', source)
+        self.assertIn('localStorage.getItem(FOLDS)', source)
+        section = self.body("function section(")
+        self.assertIn('"aria-expanded"', section)
+        self.assertIn("folds[key]", section)
+
+    def test_sections_read_their_own_routes(self):
+        source = self.source()
+        for route in ('oncloud("loads", { entries })', 'oncloud("batches")', 'oncloud("presets")'):
+            self.assertIn(route, source)
+
+    def test_imports_follow_updates_and_new_loads(self):
+        handlers = self.source().split("const HANDLERS = {", 1)[1]
+        self.assertIn("refreshLoadsSoon()", handlers.split('"node.set_version"', 1)[1].split('"node.focus"', 1)[0])
+        self.assertIn("refreshLoadsSoon()", handlers.split('"node.add_load_version"', 1)[1].split('"node.set_version"', 1)[0])
+
+    def test_new_texts_exist_in_both_languages(self):
+        source = self.source()
+        english = source.split("en: {", 1)[1].split("\n  },", 1)[0]
+        spanish = source.split("es: {", 1)[1].split("\n  },", 1)[0]
+        for key in ("tools", "imported", "updateAll", "latest", "available", "toUpdate", "allLatest", "farm",
+                    "openBatch", "approved", "drafts", "openVersions", "workFolder", "entityType"):
+            self.assertIn(key + ":", english, key)
+            self.assertIn(key + ":", spanish, key)
 
 
 class FrontendTest(unittest.TestCase):
