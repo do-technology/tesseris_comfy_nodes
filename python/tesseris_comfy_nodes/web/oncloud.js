@@ -33,7 +33,7 @@ const TEXT = {
     loadsFailed: "The imported versions could not be compared: ", farm: "Farm", running: "Running", finished: "Done",
     shotsEnded: "{finished} of {total} shots", failedShots: "{count} failed",
     noBatches: "No farm batch sent from ComfyUI in this project yet.", openBatch: "Open batch", presets: "Presets",
-    approved: "Available for this task", drafts: "Drafts", noPresets: "No approved preset for this task yet.",
+    approved: "Available for this task", drafts: "Drafts", noPresets: "No preset available for this task yet.",
     presetsSummary: "{approved} · {drafts} drafts", openVersions: "Open in Versions", workFolder: "Work folder",
     entityType: "Entity type", published: "Published", notPublished: "Not published yet", final: "Final",
     shotType: "Shot", assetType: "Asset", sequenceType: "Sequence",
@@ -71,7 +71,7 @@ const TEXT = {
     finished: "Terminado", shotsEnded: "{finished} de {total} planos", failedShots: "{count} fallidos",
     noBatches: "Aún no se ha enviado ningún lote a la granja desde ComfyUI en este proyecto.", openBatch: "Abrir lote",
     presets: "Presets", approved: "Disponibles para esta tarea", drafts: "Borradores",
-    noPresets: "Aún no hay presets aprobados para esta tarea.", presetsSummary: "{approved} · {drafts} borradores",
+    noPresets: "Aún no hay presets disponibles para esta tarea.", presetsSummary: "{approved} · {drafts} borradores",
     openVersions: "Abrir en Versiones", workFolder: "Carpeta de trabajo", entityType: "Tipo de entidad",
     published: "Publicada", notPublished: "Sin publicar", final: "Final", shotType: "Plano", assetType: "Asset",
     sequenceType: "Secuencia",
@@ -610,7 +610,7 @@ function section(key, title, summary, action, fill) {
 function importedSection() {
   const rows = loads || [];
   const outdated = rows.filter((item) => item.update).length;
-  const summary = loads === null ? "" : loadsError ? "—" : rows.length
+  const summary = loadsError ? "—" : loads === null ? "" : rows.length
     ? rows.length + " · " + (outdated ? t("toUpdate", { count: outdated }) : t("allLatest")) : "0";
   return section("imported", t("imported"), summary, smallButton(t("updateAll"), tool("updater")), (body) => {
     if (loadsError) return body.append(el("div", "font-size:12px;opacity:.8", t("loadsFailed") + loadsError));
@@ -1389,6 +1389,7 @@ app.registerExtension({
         panel = element;
         renderPanel(element);
         refreshSoon();
+        if (folds.farm) refreshPanelData();
       },
     });
     guardRuns();
