@@ -61,7 +61,7 @@ class PanelTest(unittest.TestCase):
 
     def test_sections_read_their_own_routes(self):
         source = self.source()
-        for route in ('oncloud("loads")', 'oncloud("batches")', 'oncloud("presets")'):
+        for route in ('oncloud("loads", { entries })', 'oncloud("batches")', 'oncloud("presets")'):
             self.assertIn(route, source)
 
     def test_imports_follow_updates_and_new_loads(self):

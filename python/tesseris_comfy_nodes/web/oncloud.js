@@ -32,8 +32,8 @@ const TEXT = {
     toUpdate: "{count} to update", allLatest: "all latest", noImports: "Nothing imported yet: bring a version with Import.",
     loadsFailed: "The imported versions could not be compared: ", farm: "Farm", running: "Running", finished: "Done",
     shotsEnded: "{finished} of {total} shots", failedShots: "{count} failed",
-    noBatches: "No farm batch sent from this workstation yet.", openBatch: "Open batch", presets: "Presets",
-    approved: "Approved for this task", drafts: "Drafts", noPresets: "No approved preset for this task yet.",
+    noBatches: "No farm batch sent from ComfyUI in this project yet.", openBatch: "Open batch", presets: "Presets",
+    approved: "Available for this task", drafts: "Drafts", noPresets: "No approved preset for this task yet.",
     presetsSummary: "{approved} · {drafts} drafts", openVersions: "Open in Versions", workFolder: "Work folder",
     entityType: "Entity type", published: "Published", notPublished: "Not published yet", final: "Final",
     shotType: "Shot", assetType: "Asset", sequenceType: "Sequence",
@@ -69,8 +69,8 @@ const TEXT = {
     noImports: "Aún no hay nada importado: trae una versión con Importar.",
     loadsFailed: "No se han podido comparar las versiones importadas: ", farm: "Granja", running: "En curso",
     finished: "Terminado", shotsEnded: "{finished} de {total} planos", failedShots: "{count} fallidos",
-    noBatches: "Aún no se ha enviado ningún lote a la granja desde esta estación.", openBatch: "Abrir lote",
-    presets: "Presets", approved: "Aprobados para esta tarea", drafts: "Borradores",
+    noBatches: "Aún no se ha enviado ningún lote a la granja desde ComfyUI en este proyecto.", openBatch: "Abrir lote",
+    presets: "Presets", approved: "Disponibles para esta tarea", drafts: "Borradores",
     noPresets: "Aún no hay presets aprobados para esta tarea.", presetsSummary: "{approved} · {drafts} borradores",
     openVersions: "Abrir en Versiones", workFolder: "Carpeta de trabajo", entityType: "Tipo de entidad",
     published: "Publicada", notPublished: "Sin publicar", final: "Final", shotType: "Plano", assetType: "Asset",
@@ -442,6 +442,9 @@ let toolsMenu = null;
 let toolsAnchor = null;
 let toolsPinned = false;
 let toolsClosing = null;
+let loadsKey = "";
+let loadsAsked = 0;
+let details = null;
 
 const ICON = {
   tools: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
@@ -530,8 +533,21 @@ function portalLink(path) {
   }
 }
 
+function ensurePanelStyle() {
+  if (document.getElementById("oncloud-panel-style")) return;
+  const style = document.createElement("style");
+  style.id = "oncloud-panel-style";
+  style.textContent = ".oncloud-panel button:focus-visible,.oncloud-panel a:focus-visible,.oncloud-menu button:focus-visible," +
+    ".oncloud-details button:focus-visible{outline:2px solid #7CD0FB;outline-offset:2px}";
+  document.head.append(style);
+}
+
 function renderPanel(element) {
+  ensurePanelStyle();
+  const focused = element.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
   element.innerHTML = "";
+  element.classList.add("oncloud-panel");
+  element.onscroll = placeTools;
   element.style.cssText = "padding:12px;display:flex;flex-direction:column;gap:12px;color:#EAF2FB;background:#0E2438;" +
     "height:100%;overflow:auto;box-sizing:border-box";
   const context = el("div", CARD);
@@ -540,6 +556,7 @@ function renderPanel(element) {
     "monospace;color:#EAF2FB;padding:6px 8px;border-radius:6px;background:#06121F;border:1px solid #2C5478;cursor:pointer;" +
     "text-align:left");
   name.type = "button";
+  name.dataset.focus = "context";
   name.title = t("changeContext");
   name.onclick = tool("change_context");
   const down = icon(ICON.down, 14, "#7CD0FB");
@@ -555,6 +572,7 @@ function renderPanel(element) {
   element.append(context);
   const builders = { imported: importedSection, version: versionSection, farm: farmSection, presets: presetsSection };
   for (const key of SECTIONS) element.append(builders[key]());
+  if (focused) element.querySelector('[data-focus="' + focused + '"]')?.focus();
   placeTools();
 }
 
@@ -564,6 +582,7 @@ function section(key, title, summary, action, fill) {
   const toggle = el("button", "all:unset;cursor:pointer;flex:1;min-width:0;display:flex;align-items:center;gap:8px;" +
     "min-height:30px");
   toggle.type = "button";
+  toggle.dataset.focus = "fold-" + key;
   toggle.setAttribute("aria-expanded", String(Boolean(folds[key])));
   const chevron = icon(ICON.chevron, 14, "#7CD0FB");
   if (folds[key]) chevron.style.transform = "rotate(90deg)";
@@ -575,6 +594,7 @@ function section(key, title, summary, action, fill) {
       localStorage.setItem(FOLDS, JSON.stringify(folds));
     } catch (error) {}
     if (panel) renderPanel(panel);
+    if (folds[key] && key === "farm") refreshPanelData();
   };
   head.append(toggle);
   if (action) head.append(action);
@@ -650,7 +670,8 @@ function farmSection() {
       const foot = el("div", "display:flex;align-items:center;gap:8px;" + MUTED);
       foot.append(el("span", "", t("shotsEnded", { finished: batch.finished || 0, total: batch.total || 0 })));
       if (batch.failed) foot.append(el("span", "color:#F9C38C", t("failedShots", { count: batch.failed })));
-      const href = portalLink("/ai/passes?batch=" + encodeURIComponent(batch.batchId || ""));
+      const href = portalLink("/ai/passes?" + new URLSearchParams({ project: current.project || "",
+        batch: batch.batchId || "" }));
       if (href) {
         const open = linkButton(t("openBatch") + " ↗", href);
         open.style.marginLeft = "auto";
@@ -667,7 +688,7 @@ function approvedPresets() {
   for (const preset of presets?.presets || []) {
     const types = preset.declaration?.entity_types;
     if (preset.enabled === false || preset.available === false || preset.revoked) continue;
-    if (Array.isArray(types) && !types.includes(current.entity_type)) continue;
+    if (!Array.isArray(types) || !types.includes(current.entity_type)) continue;
     const [family, number] = String(preset.id || "").split("@");
     if (!newest[family] || Number(number) > Number(String(newest[family].id).split("@")[1])) newest[family] = preset;
   }
@@ -700,11 +721,13 @@ function presetsSection() {
 
 function detailsIcon() {
   const element = iconButton(ICON.info, t("details"));
+  element.dataset.focus = "details";
   element.onclick = detailsWindow;
   return element;
 }
 
 function detailsWindow() {
+  if (details) return;
   const shade = el("div", "position:fixed;inset:0;background:rgba(4,12,22,.6);z-index:10000;display:flex;" +
     "align-items:center;justify-content:center");
   const box = el("div", "width:min(560px,92vw);max-height:86vh;overflow:auto;background:#0E2438;color:#EAF2FB;" +
@@ -715,21 +738,45 @@ function detailsWindow() {
     [t("workFolder"), current.work_folder], [t("file"), current.workfile]]));
   const actions = el("div", "display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap");
   if (current.browser_url) actions.append(button(t("browser"), () => window.open(current.browser_url, "_blank")));
-  actions.append(button(t("close"), () => shade.remove(), true));
+  const close = () => {
+    shade.remove();
+    details = null;
+    panel?.querySelector('[data-focus="details"]')?.focus();
+  };
+  const done = button(t("close"), close, true);
+  actions.append(done);
   box.append(actions);
+  box.classList.add("oncloud-details");
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", t("details"));
   shade.append(box);
   shade.onclick = (event) => {
-    if (event.target === shade) shade.remove();
+    if (event.target === shade) close();
   };
+  shade.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      close();
+    }
+  });
+  details = shade;
   document.body.append(shade);
+  done.focus();
+}
+
+function styleTools() {
+  if (!toolsAnchor) return;
+  toolsAnchor.style.borderColor = "#36B7F0";
+  toolsAnchor.style.color = toolsMenu ? "#04121F" : "#7CD0FB";
+  toolsAnchor.style.background = toolsMenu ? "#36B7F0" : "rgba(54,183,240,.12)";
+  toolsAnchor.setAttribute("aria-expanded", String(Boolean(toolsMenu)));
 }
 
 function toolsIcon() {
   const element = iconButton(ICON.tools, t("tools"));
-  element.style.cssText += ";border-color:#36B7F0;color:" + (toolsMenu ? "#04121F" : "#7CD0FB") + ";background:" +
-    (toolsMenu ? "#36B7F0" : "rgba(54,183,240,.12)");
+  element.dataset.focus = "tools";
   element.setAttribute("aria-haspopup", "menu");
-  element.setAttribute("aria-expanded", String(Boolean(toolsMenu)));
   element.addEventListener("mouseenter", () => {
     clearTimeout(toolsClosing);
     if (!toolsMenu) openTools(false);
@@ -737,6 +784,7 @@ function toolsIcon() {
   element.addEventListener("mouseleave", leaveTools);
   element.onclick = () => (toolsMenu && toolsPinned ? closeTools() : openTools(true));
   toolsAnchor = element;
+  styleTools();
   return element;
 }
 
@@ -746,12 +794,13 @@ function leaveTools() {
   toolsClosing = setTimeout(closeTools, 400);
 }
 
-function closeTools() {
+function closeTools(refocus) {
   clearTimeout(toolsClosing);
   toolsMenu?.remove();
   toolsMenu = null;
   toolsPinned = false;
-  if (panel) renderPanel(panel);
+  styleTools();
+  if (refocus) toolsAnchor?.focus();
 }
 
 function menuItem(id, label, run) {
@@ -775,12 +824,23 @@ function menuItem(id, label, run) {
 
 function openTools(pinned) {
   toolsPinned = toolsPinned || pinned;
-  if (toolsMenu) return placeTools();
+  if (toolsMenu) {
+    if (pinned) toolsMenu.querySelector("[role=menuitem]")?.focus();
+    return placeTools();
+  }
   const menu = el("div", "position:fixed;z-index:10001;width:290px;box-sizing:border-box;background:#0E2438;" +
     "border:1px solid #2C5478;border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.55);padding:6px;display:flex;" +
     "flex-direction:column;font:500 12.5px Montserrat, sans-serif;color:#EAF2FB");
+  menu.classList.add("oncloud-menu");
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", t("tools"));
+  menu.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const items = [...menu.querySelectorAll("[role=menuitem]")];
+    const at = items.indexOf(document.activeElement);
+    items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+  });
   menu.addEventListener("mouseenter", () => clearTimeout(toolsClosing));
   menu.addEventListener("mouseleave", leaveTools);
   const groups = TOOL_GROUPS.map((ids) => ids.map((id) => COMMANDS.find(([command]) => command === "oncloud." + id))
@@ -794,7 +854,9 @@ function openTools(pinned) {
   });
   document.body.append(menu);
   toolsMenu = menu;
-  if (panel) renderPanel(panel);
+  styleTools();
+  placeTools();
+  if (pinned) menu.querySelector("[role=menuitem]")?.focus();
 }
 
 function placeTools() {
@@ -807,13 +869,14 @@ function placeTools() {
     return;
   }
   const side = (panel || toolsAnchor).getBoundingClientRect();
-  const left = Math.min(side.right + 8, window.innerWidth - toolsMenu.offsetWidth - 8);
+  const width = toolsMenu.offsetWidth;
+  const left = side.right + 8 + width <= window.innerWidth - 8 ? side.right + 8 : side.left - width - 8;
   toolsMenu.style.left = Math.max(8, left) + "px";
   toolsMenu.style.top = Math.max(8, Math.min(anchor.top, window.innerHeight - toolsMenu.offsetHeight - 8)) + "px";
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && toolsMenu) closeTools();
+  if (event.key === "Escape" && toolsMenu) closeTools(true);
 });
 document.addEventListener("pointerdown", (event) => {
   if (toolsMenu && !toolsMenu.contains(event.target) && !toolsAnchor?.contains(event.target)) closeTools();
@@ -832,19 +895,32 @@ function refreshLoadsSoon() {
   loadsPending = setTimeout(refreshLoads, 500);
 }
 
+function loadEntries() {
+  return app.graph ? loadVersionNodes().map((node) => ({ node: String(node.id), path: node.source || node.directory || "" }))
+    .filter((entry) => entry.path) : [];
+}
+
 async function refreshLoads() {
-  if (!app.graph || !loadVersionNodes().length) {
-    loads = [];
-    loadsError = "";
-  } else {
+  const entries = loadEntries();
+  const asked = ++loadsAsked;
+  loadsKey = JSON.stringify(entries);
+  let found = [];
+  let failed = "";
+  if (entries.length) {
     try {
-      loads = (await oncloud("loads"))?.loads || [];
-      loadsError = "";
+      found = (await oncloud("loads", { entries }))?.loads || [];
     } catch (error) {
-      loadsError = error.message;
+      failed = error.message;
     }
   }
+  if (asked !== loadsAsked) return;
+  loads = failed ? loads : found;
+  loadsError = failed;
   if (panel) renderPanel(panel);
+}
+
+function loadsChanged() {
+  if (JSON.stringify(loadEntries()) !== loadsKey) refreshLoadsSoon();
 }
 
 const AMBER = "#F2B24C";
@@ -1320,8 +1396,9 @@ app.registerExtension({
     watchStore();
     api.addEventListener("graphChanged", remember);
     widenTabNames();
+    api.addEventListener("graphChanged", loadsChanged);
     setInterval(() => {
-      if (folds.farm) refreshPanelData();
+      if (folds.farm && panel?.isConnected && panel.offsetParent) refreshPanelData();
     }, 60000);
     await refresh();
     serve();
