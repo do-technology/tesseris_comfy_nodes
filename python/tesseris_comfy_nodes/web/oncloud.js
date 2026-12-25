@@ -4,7 +4,7 @@ import { api } from "../../scripts/api.js";
 const LANG = (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
 const TEXT = {
   en: {
-    loraChoice: "LoRA", loraNone: "Choose a LoRA", loraOlder: "{count} older", loraNoneHere: "No approved LoRA in this project",
+    loraChoice: "LoRA", loraNone: "Choose a LoRA", loraOlder: "{count} older", loraNoneHere: "No approved LoRA in this project", loraUnavailable: "LoRAs are not available right now",
     menu: "OnCloud", changeContext: "Change Context…", sceneBuilder: "Scene Builder", openFile: "Open File",
     saveFile: "Save File", import: "Import", export: "Export", render: "Render", update: "Update",
     submit: "Submit for Review", utilities: "Utilities", openFolder: "Open work folder", copyPath: "Copy work folder path",
@@ -40,7 +40,7 @@ const TEXT = {
     shotType: "Shot", assetType: "Asset", sequenceType: "Sequence",
   },
   es: {
-    loraChoice: "LoRA", loraNone: "Elige un LoRA", loraOlder: "{count} anteriores", loraNoneHere: "No hay LoRAs aprobados en este proyecto",
+    loraChoice: "LoRA", loraNone: "Elige un LoRA", loraOlder: "{count} anteriores", loraNoneHere: "No hay LoRAs aprobados en este proyecto", loraUnavailable: "Los LoRAs no están disponibles ahora",
     menu: "OnCloud", changeContext: "Cambiar contexto…", sceneBuilder: "Scene Builder", openFile: "Abrir archivo",
     saveFile: "Guardar archivo", import: "Importar", export: "Exportar", render: "Render", update: "Actualizar",
     submit: "Enviar a revisión", utilities: "Utilidades", openFolder: "Abrir carpeta de trabajo",
@@ -1374,7 +1374,13 @@ const LORA_FIELDS = ["lora", "sha256", "trigger", "lora_id", "version"];
 
 function loraLabel(item) {
   const older = item.older ? " · " + t("loraOlder", { count: item.older }) : "";
-  return item.name + " v" + String(item.version).padStart(3, "0") + older;
+  const id = String(item.lora_id ?? "").slice(0, 6);
+  return String(item.name ?? item.file ?? "LoRA") + " v" + String(item.version ?? 0).padStart(3, "0") + older + (id ? " · " + id : "");
+}
+
+function savedLabel(widgets) {
+  const name = widgets.trigger?.value || widgets.lora?.value;
+  return name ? name + " v" + String(widgets.version?.value ?? 0).padStart(3, "0") : null;
 }
 
 async function decorateLoRA(node) {
@@ -1383,26 +1389,30 @@ async function decorateLoRA(node) {
   node.oncloudLoRA = true;
   for (const name of LORA_FIELDS) if (widgets[name]) widgets[name].advanced = true;
   let items = [];
+  let failed = false;
   try {
-    items = (await oncloud("loras")).loras || [];
+    const data = await oncloud("loras");
+    items = Array.isArray(data?.loras) ? data.loras.filter((item) => item && typeof item === "object") : [];
   } catch (error) {
-    items = [];
+    failed = true;
   }
-  const labels = items.map(loraLabel);
-  const current = items.find((item) => item.sha256 === widgets.sha256?.value);
-  const choice = node.addWidget("combo", t("loraChoice"), current ? loraLabel(current) : (labels.length ? t("loraNone") : t("loraNoneHere")),
-    (label) => {
-      const item = items[labels.indexOf(label)];
-      if (!item) return;
-      widgets.lora.value = item.file;
-      if (widgets.sha256) widgets.sha256.value = item.sha256;
-      if (widgets.trigger) widgets.trigger.value = item.trigger;
-      if (widgets.lora_id) widgets.lora_id.value = item.lora_id;
-      if (widgets.version) widgets.version.value = item.version;
-      node.setDirtyCanvas(true, true);
-    }, { values: labels });
+  const byLabel = new Map(items.map((item) => [loraLabel(item), item]));
+  const current = items.find((item) => item.sha256 && item.sha256 === widgets.sha256?.value);
+  const kept = !current && widgets.sha256?.value ? savedLabel(widgets) : null;
+  const empty = failed ? t("loraUnavailable") : items.length ? t("loraNone") : t("loraNoneHere");
+  const choice = node.addWidget("combo", t("loraChoice"), current ? loraLabel(current) : (kept || empty), (label) => {
+    const item = byLabel.get(label);
+    if (!item) return;
+    widgets.lora.value = item.file;
+    if (widgets.sha256) widgets.sha256.value = item.sha256;
+    if (widgets.trigger) widgets.trigger.value = item.trigger;
+    if (widgets.lora_id) widgets.lora_id.value = item.lora_id;
+    if (widgets.version) widgets.version.value = item.version;
+    node.setDirtyCanvas(true, true);
+  }, { values: [...byLabel.keys()], serialize: false });
   choice.serialize = false;
-  node.setSize(node.computeSize());
+  const size = node.computeSize();
+  node.setSize([Math.max(node.size[0], size[0]), Math.max(node.size[1], size[1])]);
 }
 
 app.registerExtension({

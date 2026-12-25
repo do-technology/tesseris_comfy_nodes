@@ -3,6 +3,7 @@
 
 import hashlib
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -44,6 +45,7 @@ class Engine:
 class LoadLoRA(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
         with open(os.path.join(self.folder, "cbt3sedan_v003.safetensors"), "wb") as handle:
             handle.write(b"weights")
         self.sha = hashlib.sha256(b"weights").hexdigest()
@@ -75,6 +77,9 @@ class LoadLoRA(unittest.TestCase):
             source = handle.read()
         self.assertIn('oncloud("loras")', source)
         self.assertIn('"OnCloudLoadLoRA"', source)
+        self.assertIn("serialize: false", source.split("async function decorateLoRA", 1)[1].split("\n}\n", 1)[0])
+        self.assertIn("Array.isArray(data?.loras)", source)
+        self.assertIn("savedLabel(widgets)", source)
 
 
 if __name__ == "__main__":
