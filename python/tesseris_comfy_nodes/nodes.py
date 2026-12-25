@@ -1,5 +1,7 @@
+import hashlib
 import math
 import os
+import re
 
 from . import exr
 
@@ -421,6 +423,52 @@ class OnCloudGuidedFilter:
         return (union, dict(zip(names, outputs)))
 
 
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 22), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+class OnCloudLoadLoRA:
+    """An approved OnCloud LoRA of the current project, applied to the diffusion model at ``strength``; outputs the
+    model and the LoRA's trigger. The workstation panel fills ``lora`` (the weight's file name in the ``loras`` model
+    folder), ``sha256``, ``trigger``, ``lora_id`` and ``version`` from the LoRAs visible in the project; the node refuses
+    a file whose sha256 is not the chosen version's."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"model": ("MODEL",), "lora": ("STRING", {"default": ""}),
+                             "strength": ("FLOAT", {"default": 1.0, "min": -2.0, "max": 2.0, "step": 0.05})},
+                "optional": {"sha256": ("STRING", {"default": ""}), "trigger": ("STRING", {"default": ""}),
+                             "lora_id": ("STRING", {"default": ""}), "version": ("INT", {"default": 0, "min": 0, "max": 100000})}}
+
+    RETURN_TYPES = ("MODEL", "STRING")
+    RETURN_NAMES = ("model", "trigger")
+    FUNCTION = "load"
+    CATEGORY = "OnCloud/models"
+
+    def load(self, model, lora, strength, sha256="", trigger="", lora_id="", version=0):
+        import folder_paths
+        from nodes import LoraLoaderModelOnly
+
+        name = os.path.basename(lora.strip())
+        if not name or name != lora.strip() or not name.endswith(".safetensors"):
+            raise ValueError("no OnCloud LoRA selected")
+        if not SHA256.match(sha256 or ""):
+            raise ValueError("the OnCloud LoRA {} has no sha256; choose it again in the node".format(name))
+        path = folder_paths.get_full_path("loras", name)
+        if not path:
+            raise ValueError("the OnCloud LoRA {} is not on this machine yet".format(name))
+        if _file_sha256(path) != sha256:
+            raise ValueError("{} is not the approved LoRA version it names".format(name))
+        return (LoraLoaderModelOnly().load_lora_model_only(model, name, strength)[0], trigger)
+
+
 NODE_CLASS_MAPPINGS = {
     "OnCloudPlate": OnCloudPlate,
     "OnCloudMatte": OnCloudMatte,
@@ -432,6 +480,7 @@ NODE_CLASS_MAPPINGS = {
     "OnCloudSaveEXRSequence": OnCloudSaveEXRSequence,
     "OnCloudTrackObjects": OnCloudTrackObjects,
     "OnCloudGuidedFilter": OnCloudGuidedFilter,
+    "OnCloudLoadLoRA": OnCloudLoadLoRA,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -445,6 +494,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "OnCloudSaveEXRSequence": "OnCloud · Save EXR sequence",
     "OnCloudTrackObjects": "OnCloud · Track Objects",
     "OnCloudGuidedFilter": "OnCloud · Guided Matte Edge",
+    "OnCloudLoadLoRA": "OnCloud · Load LoRA",
 }
 
 MARKERS = {"OnCloudPlate": "plate", "OnCloudMatte": "matte", "OnCloudObject": "object", "OnCloudNumber": "number", "OnCloudLoadVersion": "version"}
