@@ -4,6 +4,7 @@ import { api } from "../../scripts/api.js";
 const LANG = (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
 const TEXT = {
   en: {
+    loraChoice: "LoRA", loraNone: "Choose a LoRA", loraOlder: "{count} older", loraNoneHere: "No approved LoRA in this project",
     menu: "OnCloud", changeContext: "Change Context…", sceneBuilder: "Scene Builder", openFile: "Open File",
     saveFile: "Save File", import: "Import", export: "Export", render: "Render", update: "Update",
     submit: "Submit for Review", utilities: "Utilities", openFolder: "Open work folder", copyPath: "Copy work folder path",
@@ -39,6 +40,7 @@ const TEXT = {
     shotType: "Shot", assetType: "Asset", sequenceType: "Sequence",
   },
   es: {
+    loraChoice: "LoRA", loraNone: "Elige un LoRA", loraOlder: "{count} anteriores", loraNoneHere: "No hay LoRAs aprobados en este proyecto",
     menu: "OnCloud", changeContext: "Cambiar contexto…", sceneBuilder: "Scene Builder", openFile: "Abrir archivo",
     saveFile: "Guardar archivo", import: "Importar", export: "Exportar", render: "Render", update: "Actualizar",
     submit: "Enviar a revisión", utilities: "Utilidades", openFolder: "Abrir carpeta de trabajo",
@@ -1368,6 +1370,41 @@ async function serve() {
   }
 }
 
+const LORA_FIELDS = ["lora", "sha256", "trigger", "lora_id", "version"];
+
+function loraLabel(item) {
+  const older = item.older ? " · " + t("loraOlder", { count: item.older }) : "";
+  return item.name + " v" + String(item.version).padStart(3, "0") + older;
+}
+
+async function decorateLoRA(node) {
+  const widgets = Object.fromEntries((node.widgets || []).map((w) => [w.name, w]));
+  if (!widgets.lora || node.oncloudLoRA) return;
+  node.oncloudLoRA = true;
+  for (const name of LORA_FIELDS) if (widgets[name]) widgets[name].advanced = true;
+  let items = [];
+  try {
+    items = (await oncloud("loras")).loras || [];
+  } catch (error) {
+    items = [];
+  }
+  const labels = items.map(loraLabel);
+  const current = items.find((item) => item.sha256 === widgets.sha256?.value);
+  const choice = node.addWidget("combo", t("loraChoice"), current ? loraLabel(current) : (labels.length ? t("loraNone") : t("loraNoneHere")),
+    (label) => {
+      const item = items[labels.indexOf(label)];
+      if (!item) return;
+      widgets.lora.value = item.file;
+      if (widgets.sha256) widgets.sha256.value = item.sha256;
+      if (widgets.trigger) widgets.trigger.value = item.trigger;
+      if (widgets.lora_id) widgets.lora_id.value = item.lora_id;
+      if (widgets.version) widgets.version.value = item.version;
+      node.setDirtyCanvas(true, true);
+    }, { values: labels });
+  choice.serialize = false;
+  node.setSize(node.computeSize());
+}
+
 app.registerExtension({
   name: "OnCloud.Workstation",
   commands: COMMANDS.map(([id, key, run]) => ({ id, label: t(key), function: run })),
@@ -1412,6 +1449,7 @@ app.registerExtension({
     await refreshVersion();
   },
   nodeCreated(node) {
+    if (node.type === "OnCloudLoadLoRA" || node.comfyClass === "OnCloudLoadLoRA") setTimeout(() => decorateLoRA(node), 0);
     if (node.type === "OnCloudRender" || node.comfyClass === "OnCloudRender") {
       setTimeout(() => watchRender(node), 0);
       refreshSoon();

@@ -9,6 +9,19 @@ developer-facing notes. Those notes can be filtered out to produce an end-user v
 ## [Unreleased]
 
 
+## [0.6.0] - 2026-12-25
+
+### Added
+- «OnCloud · Load LoRA» (PLAN-2026-12-24-lora-training P3, REQ-39): applies an approved OnCloud LoRA of the project to
+  the diffusion model at a strength and outputs its trigger. On the workstation the node shows a list of the approved
+  LoRAs visible in the project (newest version of each, with the count of older ones).
+
+#### Tech
+- `OnCloudLoadLoRA` (`OnCloud/models`): inputs `model`, `lora` (file name in the `loras` model folder), `strength`, and
+  `sha256`, `trigger`, `lora_id`, `version` filled by the panel from `GET /oncloud/loras`; refuses a file whose sha256 is
+  not the chosen version's, then delegates to the engine's `LoraLoaderModelOnly`. Outputs `MODEL`, `STRING`.
+
+
 ## [0.5.0] - 2026-12-24
 
 ### Changed
