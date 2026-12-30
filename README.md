@@ -1,3 +1,5 @@
+**English** · [Castellano](README.es.md)
+
 # tesseris_comfy_nodes
 
 ComfyUI custom nodes of OnCloud Studio. Licensed GPL-3.0-or-later (see `LICENSE`).
